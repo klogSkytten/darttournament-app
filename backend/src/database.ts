@@ -50,6 +50,18 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
         ADD COLUMN IF NOT EXISTS participation_fee_enabled BOOLEAN NOT NULL DEFAULT true;
 
       ALTER TABLE tournaments
+        ADD COLUMN IF NOT EXISTS client_active BOOLEAN NOT NULL DEFAULT false;
+
+      CREATE UNIQUE INDEX IF NOT EXISTS tournaments_one_client_active
+        ON tournaments (client_active) WHERE client_active;
+
+      UPDATE tournaments
+      SET client_active = true
+      WHERE status = 'running'
+        AND (SELECT count(*) FROM tournaments WHERE status = 'running') = 1
+        AND NOT EXISTS (SELECT 1 FROM tournaments WHERE client_active);
+
+      ALTER TABLE tournaments
         ALTER COLUMN participation_fee_enabled SET DEFAULT true;
 
       CREATE TABLE IF NOT EXISTS persons (

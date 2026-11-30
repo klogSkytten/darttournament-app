@@ -97,6 +97,22 @@ test('phase defaults follow participant count at qualifier boundaries', async ()
   }
 });
 
+test('opening an unstarted tournament activates it for clients', async () => {
+  const { context, responses, requests } = await createApp();
+  responses['/api/tournaments/first/client-activation'] = { activated: true };
+  vm.runInContext(`state.tournaments = [{ id: 'first', name: 'First', status: 'open' }]`, context);
+  await vm.runInContext(`openTournament('first')`, context);
+  const activation = requests.find((request) => request.url === '/api/tournaments/first/client-activation');
+  assert.equal(activation.options.method, 'PUT');
+});
+
+test('opening a running tournament does not activate a different client tournament', async () => {
+  const { context, requests } = await createApp();
+  vm.runInContext(`state.tournaments = [{ id: 'running', name: 'Running', status: 'running' }]`, context);
+  await vm.runInContext(`openTournament('running')`, context);
+  assert.equal(requests.some((request) => request.url.endsWith('/client-activation')), false);
+});
+
 test('qualifier input is disabled when fewer than four participants are registered', async () => {
   const { context } = await createApp();
   for (const [count, expectedDisabled] of [[3, true], [4, false]]) {

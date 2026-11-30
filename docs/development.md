@@ -15,3 +15,4 @@
    - Frontend: http://localhost/
    - Backend API: http://localhost/api
    - Display: http://localhost/display
+   - Mobile client: http://localhost/client

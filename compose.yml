@@ -26,6 +26,20 @@ services:
       - proxy
     restart: unless-stopped
 
+  client:
+    image: klogskytten/darttournament-client:dev
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.client.rule=Path(`/client`) || PathPrefix(`/client/`)
+      - traefik.http.routers.client.entrypoints=web
+      - traefik.http.routers.client.priority=100
+      - traefik.http.services.client.loadbalancer.server.port=80
+      - wud.watch.digest=true
+      - wud.trigger.include=dockercompose.local
+    networks:
+      - proxy
+    restart: unless-stopped
+
   backend:
     image: klogskytten/darttournament-backend:dev
     labels:

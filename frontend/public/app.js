@@ -1969,7 +1969,7 @@ function renderDrawStep(section) {
 }
 
 function renderClientsStep(section) {
-  const clientUrl = new URL('/clients', window.location.origin).href;
+  const clientUrl = new URL('/client', window.location.origin).href;
   const connectionRows = state.clientConnections.length
     ? state.clientConnections.map(renderClientConnection).join('')
     : '<div class="client-connections-empty">Noch keine Clients verbunden.</div>';
@@ -2011,7 +2011,7 @@ function renderClientQrCode() {
   const target = document.getElementById('clientQrCode');
   if (!target) return;
 
-  const clientUrl = new URL('/clients', window.location.origin).href;
+  const clientUrl = new URL('/client', window.location.origin).href;
   const link = document.getElementById('clientUrl');
   link.href = clientUrl;
   link.textContent = clientUrl;
@@ -2904,8 +2904,20 @@ function bindStepActions() {
       state.currentTournamentDate = tournament.tournament_date;
       state.currentTournamentStatus = tournament.status || 'draft';
       state.participationFeeEnabled = tournament.participation_fee_enabled === true;
-      showNotice(isEditing ? 'Änderungen wurden gespeichert.' : 'Turnier wurde angelegt.', 'success');
       await loadData();
+      if (!isEditing) {
+        try {
+          const activation = await activateClientTournament(tournament.id);
+          if (!activation.activated && activation.reason === 'running_tournament') {
+            showNotice('Turnier angelegt. Ein anderes Turnier bleibt für die Clients aktiv.', 'warning');
+            return;
+          }
+        } catch (error) {
+          showNotice(`Turnier angelegt, aber nicht für Clients aktiviert: ${error.message}`, 'error');
+          return;
+        }
+      }
+      showNotice(isEditing ? 'Änderungen wurden gespeichert.' : 'Turnier wurde angelegt.', 'success');
     } catch (error) {
       showNotice(error.message, 'error');
     }
@@ -3281,9 +3293,27 @@ async function loadTestTools() {
   }
 }
 
+async function activateClientTournament(id) {
+  const result = await apiRequest(`/api/tournaments/${encodeURIComponent(id)}/client-activation`, {
+    method: 'PUT'
+  });
+  return result.data;
+}
+
 async function openTournament(id) {
   const tournament = state.tournaments.find((item) => item.id === id);
   if (!tournament) return;
+  if (['draft', 'open'].includes(tournament.status || 'draft')) {
+    try {
+      const activation = await activateClientTournament(tournament.id);
+      if (!activation.activated && activation.reason === 'running_tournament') {
+        showNotice('Ein anderes Turnier läuft bereits und bleibt für die Clients aktiv.', 'warning');
+      }
+    } catch (error) {
+      showNotice(`Das Turnier konnte nicht für Clients aktiviert werden: ${error.message}`, 'error');
+      return;
+    }
+  }
   const tournamentChanged = state.currentTournamentId !== tournament.id;
   state.currentTournamentId = tournament.id;
   if (tournamentChanged) {

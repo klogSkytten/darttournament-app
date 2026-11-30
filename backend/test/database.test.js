@@ -279,6 +279,7 @@ test('database bootstrap is repeatable and enforces core relationships', {
       { code: '23505' },
     );
 
+    await testPool.query('UPDATE tournaments SET client_active = true WHERE id = $1', [tournamentId]);
     await bootstrapDatabase(testPool);
     const persistedSettings = await testPool.query('SELECT settings FROM general_settings WHERE id = 1');
     assert.deepEqual(persistedSettings.rows[0].settings, { custom: true });
@@ -291,7 +292,7 @@ test('database bootstrap is repeatable and enforces core relationships', {
     );
     await bootstrapDatabase(testPool);
     const persistedTournament = await testPool.query(
-      'SELECT name, dartboard_count, winner_tournament_entry_id, participation_fee_enabled FROM tournaments WHERE id = $1',
+      'SELECT name, dartboard_count, winner_tournament_entry_id, participation_fee_enabled, client_active FROM tournaments WHERE id = $1',
       [tournamentId],
     );
     assert.deepEqual(persistedTournament.rows, [{
@@ -299,6 +300,7 @@ test('database bootstrap is repeatable and enforces core relationships', {
       dartboard_count: 0,
       winner_tournament_entry_id: entryId,
       participation_fee_enabled: false,
+      client_active: true,
     }]);
     const newTournament = await testPool.query(
       `INSERT INTO tournaments (name) VALUES ('Default fee setting test') RETURNING participation_fee_enabled`,

@@ -56,6 +56,24 @@ jobs:
         env:
           DATABASE_URL: postgresql://dartuser:change-me@localhost:5432/darttournament
 
+      - name: Test active tournament integration
+        run: npm run build && node --test test/client-tournament.test.js
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgresql://dartuser:change-me@localhost:5432/darttournament
+
+      - name: Test frontend
+        run: npm test
+        working-directory: frontend
+
+      - name: Install client dependencies
+        run: npm install
+        working-directory: client
+
+      - name: Test client service
+        run: npm test
+        working-directory: client
+
   build-and-push:
     runs-on: ubuntu-24.04
     needs: validate-migrations
@@ -94,3 +112,11 @@ jobs:
           push: true
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/darttournament-broadcasting:dev
+
+      - name: Build and push client
+        uses: docker/build-push-action@v6
+        with:
+          context: ./client
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/darttournament-client:dev

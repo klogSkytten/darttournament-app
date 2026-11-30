@@ -444,6 +444,67 @@ app.get('/api/tournaments', async (_req, res) => {
   }
 });
 
+app.get('/api/client/tournament', async (_req, res) => {
+  try {
+    const result = await database.query(
+      `SELECT id, name, status FROM tournaments
+       WHERE client_active AND status IN ('draft', 'open', 'running')`,
+    );
+    return res.status(200).json({ ok: true, data: result.rows[0] ?? null });
+  } catch (error) {
+    console.error('Failed to load active client tournament:', error);
+    return res.status(500).json({ ok: false, message: 'Could not load active tournament' });
+  }
+});
+
+app.put('/api/tournaments/:id/client-activation', async (req, res) => {
+  if (!uuidPattern.test(req.params.id)) {
+    return res.status(400).json({ ok: false, message: 'Tournament ID is invalid' });
+  }
+  let client: PoolClient;
+  try {
+    client = await database.connect();
+  } catch (error) {
+    console.error('Failed to connect while activating tournament:', error);
+    return res.status(500).json({ ok: false, message: 'Could not activate tournament' });
+  }
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(827364827365)');
+    const target = await client.query('SELECT id, status FROM tournaments WHERE id = $1 FOR UPDATE', [req.params.id]);
+    if (target.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ ok: false, message: 'Tournament not found' });
+    }
+    const otherRunning = await client.query(
+      "SELECT id FROM tournaments WHERE status = 'running' AND id <> $1 LIMIT 1 FOR UPDATE",
+      [req.params.id],
+    );
+    if (otherRunning.rows.length > 0) {
+      await client.query('COMMIT');
+      return res.status(200).json({ ok: true, data: { activated: false, reason: 'running_tournament' } });
+    }
+    if (!['draft', 'open'].includes(target.rows[0].status)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ ok: false, message: 'Tournament is no longer open for client activation' });
+    }
+    await client.query('UPDATE tournaments SET client_active = false WHERE client_active AND id <> $1', [req.params.id]);
+    await client.query('UPDATE tournaments SET client_active = true WHERE id = $1', [req.params.id]);
+    await client.query('COMMIT');
+    return res.status(200).json({ ok: true, data: { activated: true } });
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      console.error('Failed to roll back tournament activation:', rollbackError);
+    }
+    console.error('Failed to activate tournament:', error);
+    return res.status(500).json({ ok: false, message: 'Could not activate tournament' });
+  } finally {
+    client.release();
+  }
+});
+
 app.get('/api/tournaments/:id', async (req, res) => {
   try {
     const result = await database.query(
@@ -598,6 +659,15 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
 
   try {
     await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(827364827365)');
+    const otherRunning = await client.query(
+      "SELECT id FROM tournaments WHERE status = 'running' AND id <> $1 LIMIT 1 FOR UPDATE",
+      [req.params.id],
+    );
+    if (otherRunning.rows.length > 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ ok: false, message: 'Another tournament is already running' });
+    }
     const tournamentResult = await client.query(
       'SELECT id, status, draw FROM tournaments WHERE id = $1 FOR UPDATE',
       [req.params.id],
@@ -793,8 +863,9 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
       }
     }
 
+    await client.query('UPDATE tournaments SET client_active = false WHERE client_active AND id <> $1', [req.params.id]);
     await client.query(
-      "UPDATE tournaments SET status = 'running', updated_at = now() WHERE id = $1",
+      "UPDATE tournaments SET status = 'running', client_active = true, updated_at = now() WHERE id = $1",
       [req.params.id],
     );
     await client.query('COMMIT');
