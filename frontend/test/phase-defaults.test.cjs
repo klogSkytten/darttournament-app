@@ -627,9 +627,9 @@ test('draw persists groups and seeded first rounds and restores the schedule', a
     assert.notEqual(firstSeedMatch < endRoundPairs.length / 2, secondSeedMatch < endRoundPairs.length / 2);
   }
   assert.deepEqual(
-    draw.brackets.luckyLosers.filter(Boolean).map(({ groupIndex, place }) => [groupIndex, place])
-      .sort((left, right) => left[0] - right[0] || left[1] - right[1]),
-    Array.from({ length: 4 }, (_, groupIndex) => [[groupIndex, 5], [groupIndex, 6]]).flat()
+    draw.brackets.luckyLosers.filter(Boolean).map(({ type, index }) => [type, index])
+      .sort((left, right) => left[1] - right[1]),
+    Array.from({ length: 8 }, (_, index) => ['lucky', index + 1])
   );
 
   const html = vm.runInContext(
@@ -638,7 +638,7 @@ test('draw persists groups and seeded first rounds and restores the schedule', a
   );
   assert.match(html, /1\. Gruppe [A-D]/);
   assert.match(html, /4\. Gruppe [A-D]/);
-  assert.match(html, /5\. Gruppe [A-D]/);
+  assert.match(html, /Lucky [1-8]/);
   const schedule = JSON.parse(vm.runInContext(`
     JSON.stringify(buildMatchSchedule()
       .filter((match) => match.bracketRound === 0 && match.rankStart === 1)
@@ -665,6 +665,69 @@ test('draw persists groups and seeded first rounds and restores the schedule', a
   );
   assert.equal(vm.runInContext('state.configuration.groupCount', context), '4');
   assert.ok(requests.some((request) => request.url === '/api/tournaments/t/draw' && !request.options.method));
+});
+
+test('turnier start accepts drawn group schedules from 2 to 256 entries', async () => {
+  const { context } = await createApp();
+  for (const count of [2, 3, 4, 5, 16, 17, 64, 128, 256]) {
+    const result = JSON.parse(vm.runInContext(`
+      (() => {
+        state.currentTournamentId = 't';
+        state.currentTournamentStatus = 'open';
+        state.tournaments = [{ id: 't', status: 'open' }];
+        state.entries = Array.from({ length: ${count} }, (_, id) => ({ id: String(id), tournament_id: 't' }));
+        resetPhaseDefaults(${count});
+        const groupCount = currentGroupCount();
+        const size = Math.floor(${count} / groupCount);
+        let offset = 0;
+        state.drawGroups = Array.from({ length: groupCount }, (_, index) => {
+          const length = size + (index < ${count} % groupCount ? 1 : 0);
+          const group = state.entries.slice(offset, offset + length);
+          offset += length;
+          return group;
+        });
+        state.drawBracketEntries = null;
+        state.drawBracketSlots = createGroupBracketSlots(
+          state.drawGroups, Math.min(${count}, Number(state.configuration.qualifierCount)), state.configuration.luckyLosers
+        );
+        const expected = state.drawGroups.reduce((total, group) => total + group.length * (group.length - 1) / 2, 0);
+        const payload = tournamentStartPayload();
+        const markup = renderResultsStep({ id: 10, title: 'Turnierstart', description: '' });
+        return JSON.stringify({ expected, count: payload.matches.length, disabled: /id="startTournamentButton"[^>]*disabled/.test(markup) });
+      })()
+    `, context));
+    assert.equal(result.count, result.expected, `${count} entries`);
+    assert.equal(result.disabled, false, `${count} entries`);
+  }
+});
+
+test('direct knockout start sends only the first round and uses rules for large brackets', async () => {
+  const { context } = await createApp();
+  for (const [count, ruleKey] of [[2, 'round-6'], [5, 'round-4'], [65, 'round-128'], [129, 'round-256'], [256, 'round-256']]) {
+    const result = JSON.parse(vm.runInContext(`
+      (() => {
+        state.currentTournamentId = 't';
+        state.entries = Array.from({ length: ${count} }, (_, id) => ({ id: String(id), tournament_id: 't' }));
+        resetPhaseDefaults(${count});
+        state.configuration.groupPhaseEnabled = false;
+        state.configuration.placementPhaseEnabled = true;
+        state.drawGroups = null;
+        const size = nextBracketSize(${count});
+        const byes = size - ${count};
+        state.drawBracketEntries = [
+          ...state.entries.slice(0, byes).flatMap((entry) => [entry, null]),
+          ...state.entries.slice(byes)
+        ];
+        const payload = tournamentStartPayload();
+        const laterKnown = buildMatchSchedule().filter((match) =>
+          match.phase === 'Endrunde' && match.bracketRound > 0 && match.firstEntryId && match.secondEntryId).length;
+        return JSON.stringify({ ruleKey: payload.ruleKey, count: payload.matches.length, laterKnown });
+      })()
+    `, context));
+    assert.equal(result.ruleKey, ruleKey);
+    assert.equal(result.count, count - (2 ** Math.ceil(Math.log2(count))) / 2);
+    if (count === 5) assert.ok(result.laterKnown > 0);
+  }
 });
 
 test('group winners and runners-up cannot meet before the final in supported bracket shapes', async () => {

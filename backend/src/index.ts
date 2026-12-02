@@ -281,6 +281,7 @@ function isTournamentDraw(value: unknown, tournamentEntryIds: string[]): value i
     && new Set(directEntries.filter((id) => id !== null)).size === entries.size;
 }
 
+app.use('/api/tournaments/:id/start', express.json({ limit: '32mb' }));
 app.use(express.json());
 app.use(clientRouter);
 
@@ -751,7 +752,10 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(400).json({ ok: false, message: 'The group phase rule key is invalid' });
     }
-    if (!groupPhaseEnabled && !/^round-[1-7]$/.test(ruleKey)) {
+    const bracketSize = nextDrawBracketSize(entryIds.length);
+    const expectedRuleKey = bracketSize >= 128
+      ? `round-${bracketSize}` : `round-${7 - Math.log2(bracketSize)}`;
+    if (!groupPhaseEnabled && ruleKey !== expectedRuleKey) {
       await client.query('ROLLBACK');
       return res.status(400).json({ ok: false, message: 'The knockout phase rule key is invalid' });
     }
@@ -779,42 +783,29 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
     const phase = phaseResult.rows[0];
     const phaseGroupIds = new Map<number, string>();
     if (groupPhaseEnabled) {
-      for (const [groupIndex, group] of groups.entries()) {
-        const groupResult = await client.query(
-          `
-            INSERT INTO tournament_phase_groups (tournament_id, phase_id, name, group_order)
-            VALUES ($1, $2, $3, $4)
-            RETURNING id
-          `,
-          [req.params.id, phase.id, `Gruppe ${drawGroupLabel(groupIndex)}`, groupIndex + 1],
-        );
-        const groupId = groupResult.rows[0].id as string;
-        phaseGroupIds.set(groupIndex, groupId);
-        for (const [seedIndex, entryId] of group.entries()) {
-          await client.query(
-            `
-              INSERT INTO tournament_phase_entries
-                (tournament_id, phase_id, tournament_entry_id, group_id, seed)
-              VALUES ($1, $2, $3, $4, $5)
-            `,
-            [req.params.id, phase.id, entryId, groupId, seedIndex + 1],
-          );
-        }
-      }
-    } else {
-      for (const [seedIndex, entryId] of (draw.directBracketEntries || []).entries()) {
-        if (entryId) {
-          await client.query(
-            `
-              INSERT INTO tournament_phase_entries
-                (tournament_id, phase_id, tournament_entry_id, seed)
-              VALUES ($1, $2, $3, $4)
-            `,
-            [req.params.id, phase.id, entryId, seedIndex + 1],
-          );
-        }
-      }
+      const groupResult = await client.query(
+        `INSERT INTO tournament_phase_groups (tournament_id, phase_id, name, group_order)
+         SELECT $1, $2, x.name, x.group_order
+         FROM jsonb_to_recordset($3::jsonb) AS x(name text, group_order integer)
+         RETURNING id, group_order`,
+        [req.params.id, phase.id, JSON.stringify(groups.map((_group, index) => ({
+          name: `Gruppe ${drawGroupLabel(index)}`, group_order: index + 1,
+        })))],
+      );
+      for (const row of groupResult.rows) phaseGroupIds.set(Number(row.group_order) - 1, row.id as string);
     }
+    const phaseEntries = groupPhaseEnabled
+      ? groups.flatMap((group, groupIndex) => group.map((entryId, index) => ({
+        entryId, groupId: phaseGroupIds.get(groupIndex), seed: index + 1,
+      })))
+      : (draw.directBracketEntries || []).flatMap((entryId, index) =>
+        entryId ? [{ entryId, groupId: null, seed: index + 1 }] : []);
+    await client.query(
+      `INSERT INTO tournament_phase_entries (tournament_id, phase_id, tournament_entry_id, group_id, seed)
+       SELECT $1, $2, x."entryId"::uuid, x."groupId"::uuid, x.seed
+       FROM jsonb_to_recordset($3::jsonb) AS x("entryId" text, "groupId" text, seed integer)`,
+      [req.params.id, phase.id, JSON.stringify(phaseEntries)],
+    );
 
     const rules = req.body.rules as TournamentMatchRules;
     await client.query(
@@ -834,37 +825,29 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
       ],
     );
 
-    for (const match of matchPayload) {
-      const matchResult = await client.query(
-        `
-          INSERT INTO tournament_matches
-            (tournament_id, phase_id, group_id, round_number, match_number)
-          VALUES ($1, $2, $3, $4, $5)
-          RETURNING id
-        `,
-        [
-          req.params.id,
-          phase.id,
-          match.groupIndex === null ? null : phaseGroupIds.get(match.groupIndex),
-          match.roundNumber,
-          match.number,
-        ],
-      );
-      const matchId = matchResult.rows[0].id as string;
-      for (const [slotIndex, tournamentEntryId] of [
-        match.firstEntryId,
-        match.secondEntryId,
-      ].entries()) {
-        await client.query(
-          `
-            INSERT INTO tournament_match_participants
-              (tournament_id, phase_id, match_id, tournament_entry_id, slot)
-            VALUES ($1, $2, $3, $4, $5)
-          `,
-          [req.params.id, phase.id, matchId, tournamentEntryId, slotIndex + 1],
-        );
-      }
-    }
+    const matchesToInsert = matchPayload.map((match) => ({
+      groupId: match.groupIndex === null ? null : phaseGroupIds.get(match.groupIndex),
+      roundNumber: match.roundNumber,
+      number: match.number,
+    }));
+    const matchResult = await client.query(
+      `INSERT INTO tournament_matches (tournament_id, phase_id, group_id, round_number, match_number)
+       SELECT $1, $2, x."groupId"::uuid, x."roundNumber", x.number
+       FROM jsonb_to_recordset($3::jsonb) AS x("groupId" text, "roundNumber" integer, number integer)
+       RETURNING id, match_number`,
+      [req.params.id, phase.id, JSON.stringify(matchesToInsert)],
+    );
+    const matchIds = new Map(matchResult.rows.map((row) => [row.match_number as number, row.id as string]));
+    const participants = matchPayload.flatMap((match) => [
+      { matchId: matchIds.get(match.number), entryId: match.firstEntryId, slot: 1 },
+      { matchId: matchIds.get(match.number), entryId: match.secondEntryId, slot: 2 },
+    ]);
+    await client.query(
+      `INSERT INTO tournament_match_participants (tournament_id, phase_id, match_id, tournament_entry_id, slot)
+       SELECT $1, $2, x."matchId"::uuid, x."entryId"::uuid, x.slot
+       FROM jsonb_to_recordset($3::jsonb) AS x("matchId" text, "entryId" text, slot smallint)`,
+      [req.params.id, phase.id, JSON.stringify(participants)],
+    );
 
     await client.query('UPDATE tournaments SET client_active = false WHERE client_active AND id <> $1', [req.params.id]);
     await client.query(

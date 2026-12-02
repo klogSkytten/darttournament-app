@@ -15,11 +15,13 @@ test('renaming a reused team preserves its identity and rolls back name conflict
   const schema = `team_rename_test_${randomUUID().replaceAll('-', '')}`;
   let server;
   let child;
+  let scopedDatabase;
   let output = '';
   try {
     await admin.query(`CREATE SCHEMA "${schema}"`);
     const url = new URL(testDatabaseUrl);
     url.searchParams.set('options', `-c search_path=${schema},public`);
+    scopedDatabase = new Pool({ connectionString: url.toString() });
 
     server = createServer();
     server.listen(0, '127.0.0.1');
@@ -333,12 +335,58 @@ test('renaming a reused team preserves its identity and rolls back name conflict
       tournamentId: runningTournament.id,
       personId: runningPeople[4].id,
     }, 409);
+
+    await admin.query(`UPDATE "${schema}".tournaments SET status = 'finished' WHERE id = $1`, [runningTournament.id]);
+    const largeTournament = (await post('/api/tournaments', { name: 'Large group' })).data;
+    const peopleResult = await scopedDatabase.query(`
+      INSERT INTO "${schema}".persons (first_name, last_name, gender)
+      SELECT 'Player ' || n, 'Large', 'm' FROM generate_series(1, 256) AS n
+      RETURNING id
+    `);
+    const largeEntries = await scopedDatabase.query(`
+      INSERT INTO "${schema}".tournament_entries (tournament_id, person_id)
+      SELECT $1, id FROM "${schema}".persons WHERE id = ANY($2::uuid[])
+      RETURNING id
+    `, [largeTournament.id, peopleResult.rows.map((row) => row.id)]);
+    const largeIds = largeEntries.rows.map((row) => row.id);
+    const largeDraw = {
+      version: 1,
+      configuration: {
+        groupPhaseEnabled: true, groupCount: 1, gamesPerPair: 1, qualifierCount: 4,
+        placementPhaseEnabled: false, placementGames: false, luckyLosers: false,
+      },
+      groups: [largeIds],
+      directBracketEntries: null,
+      brackets: { endRound: null, luckyLosers: null },
+    };
+    await put(`/api/tournaments/${largeTournament.id}/draw`, largeDraw);
+    const largeSchedule = [];
+    for (let first = 0; first < largeIds.length; first += 1) {
+      for (let second = first + 1; second < largeIds.length; second += 1) {
+        largeSchedule.push({
+          number: largeSchedule.length + 1, roundNumber: first + 1, groupIndex: 0,
+          firstEntryId: largeIds[first], secondEntryId: largeIds[second],
+        });
+      }
+    }
+    const largeStart = { ruleKey: 'group', rules, groupRanking: [], matches: largeSchedule };
+    await post(`/api/tournaments/${largeTournament.id}/start`, {
+      ...largeStart, matches: largeSchedule.slice(1),
+    }, 400);
+    await post(`/api/tournaments/${largeTournament.id}/start`, largeStart, 200);
+    const counts = await admin.query(`
+      SELECT
+        (SELECT count(*)::int FROM "${schema}".tournament_matches WHERE tournament_id = $1) AS matches,
+        (SELECT count(*)::int FROM "${schema}".tournament_match_participants WHERE tournament_id = $1) AS participants
+    `, [largeTournament.id]);
+    assert.deepEqual(counts.rows[0], { matches: 32640, participants: 65280 });
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
     if (child && child.exitCode === null) {
       child.kill();
       await once(child, 'exit');
     }
+    if (scopedDatabase) await scopedDatabase.end();
     await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
     await admin.end();
   }

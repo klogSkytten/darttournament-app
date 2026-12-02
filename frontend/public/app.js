@@ -1178,8 +1178,6 @@ function getConfiguredRulePreset(settingsKey, phaseKey) {
 
 function placementBracketRuleCounts(entryCount, placementGames) {
   if (!Number.isSafeInteger(entryCount) || entryCount < 2) return {};
-  const bracketSize = nextBracketSize(entryCount);
-  const firstRound = 7 - Math.log2(bracketSize);
   const matches = [];
   addPlacementBracket(
     matches,
@@ -1188,9 +1186,7 @@ function placementBracketRuleCounts(entryCount, placementGames) {
     placementGames
   );
   return matches.reduce((counts, match) => {
-    const roundKey = match.rankStart > 1
-      ? 'round-7'
-      : `round-${firstRound + match.bracketRound}`;
+    const roundKey = match.ruleKey;
     counts[roundKey] = (counts[roundKey] || 0) + 1;
     return counts;
   }, {});
@@ -1242,13 +1238,15 @@ function formatDurationMinutes(minutes) {
 
 function renderRulesStep(section) {
   const placementRounds = [
-    '1. Runde',
-    '2. Runde',
-    '3. Runde',
-    'Viertelfinale',
-    'Halbfinale',
-    'Finale',
-    'Platzierungsspiele'
+    { name: '256er-Runde', key: 'round-256', minQualifiers: 129 },
+    { name: '128er-Runde', key: 'round-128', minQualifiers: 65 },
+    { name: '1. Runde', key: 'round-1', minQualifiers: 33, legacyKey: '1' },
+    { name: '2. Runde', key: 'round-2', minQualifiers: 17 },
+    { name: '3. Runde', key: 'round-3', minQualifiers: 9 },
+    { name: 'Viertelfinale', key: 'round-4', minQualifiers: 5 },
+    { name: 'Halbfinale', key: 'round-5' },
+    { name: 'Finale', key: 'round-6' },
+    { name: 'Platzierungsspiele', key: 'round-7', additionalPlacementGames: true }
   ];
   const phases = [
     { name: 'Gruppenphase', key: 'group', legacyKey: '0', includeRanking: true, rulePhase: 'group' },
@@ -1329,23 +1327,7 @@ function renderRulesStep(section) {
     <article class="phase-card placement-phase-card" data-rule-phase="placement">
       <div class="phase-title"><strong>Endrunde</strong></div>
       <div class="placement-rounds">
-        ${placementRounds.map((name, index) => {
-          const roundRules = [
-            { exactQualifiers: 64 },
-            { minQualifiers: 32 },
-            { minQualifiers: 16 },
-            { minQualifiers: 8 },
-            {},
-            {},
-            { additionalPlacementGames: true }
-          ][index];
-          return renderPhaseCard({
-            name,
-            key: `round-${index + 1}`,
-            legacyKey: index === 0 ? '1' : null,
-            ...roundRules
-          });
-        }).join('')}
+        ${placementRounds.map(renderPhaseCard).join('')}
       </div>
     </article>
   `;
@@ -1542,23 +1524,9 @@ function createGroupBracketSlots(groups, qualifierCount, luckyLosers) {
     index: index + 1
   })));
   const luckyCount = groups.reduce((total, group) => total + group.length, 0) - qualifierCount;
-  let luckySeeds = [];
-  if (luckyLosers && luckyCount > 1) {
-    if (additionalCount === 0) {
-      luckySeeds = groups.flatMap((group, groupIndex) =>
-        Array.from({ length: Math.max(0, group.length - perGroup) }, (_item, index) => ({
-          type: 'group',
-          groupIndex,
-          place: perGroup + index + 1
-        }))
-      );
-    } else {
-      luckySeeds = Array.from({ length: luckyCount }, (_item, index) => ({
-        type: 'lucky',
-        index: index + 1
-      }));
-    }
-  }
+  const luckySeeds = luckyLosers && luckyCount > 1
+    ? Array.from({ length: luckyCount }, (_item, index) => ({ type: 'lucky', index: index + 1 }))
+    : [];
   return {
     endRound: state.configuration.placementPhaseEnabled === true
       ? createSeededBracketSlots(finalists)
@@ -2144,7 +2112,6 @@ function balanceGroupPairings(pairings) {
 function addPlacementBracket(matches, phase, seeds, placementGames, firstRoundSlots = null) {
   if (seeds.length < 2) return;
   const bracketSize = nextBracketSize(seeds.length);
-  const firstRound = 7 - Math.log2(bracketSize);
   let brackets = [{ seeds, rankStart: 1, slots: firstRoundSlots, depth: 0 }];
   while (brackets.length) {
     const nextBrackets = [];
@@ -2168,7 +2135,10 @@ function addPlacementBracket(matches, phase, seeds, placementGames, firstRoundSl
         }
         const baseRoundName = bracketRoundName(bracketSize, bracket.depth);
         const isPlacementGame = bracket.rankStart > 1;
-        const ruleKey = isPlacementGame ? 'round-7' : `round-${firstRound + bracket.depth}`;
+        const remainingEntries = bracketSize / (2 ** bracket.depth);
+        const ruleKey = isPlacementGame ? 'round-7'
+          : remainingEntries >= 128 ? `round-${remainingEntries}`
+            : `round-${7 - Math.log2(remainingEntries)}`;
         const match = {
           phase,
           label: bracket.seeds.length === 2
@@ -2307,19 +2277,9 @@ function buildMatchSchedule() {
     if (luckySlots) {
       luckySeeds = luckySlots.filter(Boolean).map(drawSeedLabel);
     } else {
-      const perGroup = groups.length
-        ? Math.min(Math.floor(qualifierCount / groups.length), ...groups.map((group) => group.size))
-        : 0;
-      const additionalQualifiers = qualifierCount - perGroup * groups.length;
       luckySeeds = Array.from({ length: Math.max(0, participantCount - qualifierCount) }, (_, index) =>
         `Lucky ${index + 1}`
       );
-      if (additionalQualifiers === 0) {
-        luckySeeds = groups.flatMap((group) => Array.from(
-          { length: group.size - perGroup },
-          (_, index) => `${perGroup + index + 1}. Gruppe ${group.label}`
-        ));
-      }
     }
   } else {
     finalists = state.drawBracketEntries?.filter(Boolean) || [];
@@ -2384,6 +2344,7 @@ function tournamentStartPayload() {
   const activePhaseName = groupPhaseEnabled ? 'Gruppenphase' : 'Endrunde';
   const activeMatches = matches.filter((match) =>
     match.phase === activePhaseName && match.firstEntryId && match.secondEntryId
+      && (groupPhaseEnabled || match.bracketRound === 0)
   );
   const firstMatch = activeMatches[0];
   if (!firstMatch) throw new Error('Für die aktive Phase wurden keine startbaren Spiele gefunden.');
@@ -2527,7 +2488,11 @@ function renderResultsStep(section) {
   const tournament = state.tournaments.find((item) => item.id === state.currentTournamentId);
   const tournamentStarted = state.currentTournamentStatus === 'running';
   const tournamentFinished = state.currentTournamentStatus === 'finished';
-  const readyToStart = entryCount === 16 && hasDraw();
+  const schedule = buildMatchSchedule();
+  const groupPhaseEnabled = state.configuration.groupPhaseEnabled !== false;
+  const readyToStart = entryCount >= 2 && entryCount <= 256 && hasDraw()
+    && schedule.some((match) => match.phase === (groupPhaseEnabled ? 'Gruppenphase' : 'Endrunde')
+      && match.firstEntryId && match.secondEntryId && (groupPhaseEnabled || match.bracketRound === 0));
   const startMessage = !hasDraw()
     ? 'Für den Start ist die Auslosung erforderlich!'
     : tournamentStarted
@@ -2536,12 +2501,12 @@ function renderResultsStep(section) {
         ? 'Das Turnier ist beendet.'
       : readyToStart
         ? 'Die Auslosung liegt vor. Das Turnier kann gestartet werden.'
-      : 'Der Turnierstart ist derzeit nur für 16 Teilnehmer vorbereitet.';
+      : 'Für den Turnierstart werden mindestens zwei Teilnehmer und startbare Spiele benötigt.';
   return `${stepHeading(section)}
     <div class="surface-inset form-section">
       <div class="form-section-header"><div><h2>Spielplan & Ergebnisse</h2><p class="subtle-copy">${startMessage}</p></div>${tournamentStarted || tournamentFinished ? '' : `<button class="button button-primary" id="startTournamentButton" type="button" ${readyToStart ? '' : 'disabled'}>Turnier starten</button>`}</div>
       ${tournament
-    ? `${tournamentStarted || tournamentFinished ? '' : '<p class="subtle-copy">Spielplan-Vorschau · Noch nicht gespeichert.</p>'}${renderMatchSchedule(buildMatchSchedule())}`
+    ? `${tournamentStarted || tournamentFinished ? '' : '<p class="subtle-copy">Spielplan-Vorschau · Noch nicht gespeichert.</p>'}${renderMatchSchedule(schedule)}`
     : '<div class="match-placeholder">Lege zuerst ein Turnier an, um Begegnungen und Ergebnisse zu verwalten.</div>'}
     </div>
     ${renderMatchResultDialog()}`;
