@@ -15,6 +15,7 @@
   <div class="app-frame">
     <header class="topbar">
       <a class="brand" href="/client" aria-label="Dartstournament Client"><img src="/client/logo-wordmark.svg?v=2" alt="dartstournament"></a>
+      <span class="header-board" id="boardLabel" aria-live="polite" hidden></span>
       <div class="topbar-actions" aria-label="Dienststatus">
         <span class="language-indicator" lang="de" title="Deutsch">de</span>
         <span class="header-divider" aria-hidden="true"></span>
@@ -27,7 +28,6 @@
       </div>
     </header>
     <main>
-      <p id="connection" class="connection-status" role="status">Verbindung wird hergestellt …</p>
       <section class="surface-inset tournament-card" aria-live="polite">
         <img class="tournament-logo" src="/client/logo-icon.svg?v=2" alt="" aria-hidden="true">
         <div class="tournament-details">

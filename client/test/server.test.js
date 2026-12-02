@@ -9,7 +9,7 @@ const vm = require('node:vm');
 
 function makeElements() {
   const ids = [
-    'connection', 'heading', 'message', 'retry', 'registration', 'registrationForm',
+    'boardLabel', 'heading', 'message', 'retry', 'registration', 'registrationForm',
     'participantChoice', 'joinTeam', 'newPersonFields', 'firstName', 'lastName',
     'nickname', 'gender', 'registerParticipant', 'registrationStatus',
     'teamMode', 'teamFields', 'entryCount', 'entriesList', 'tournamentDate',
@@ -19,6 +19,8 @@ function makeElements() {
     textContent: '', hidden: false, value: '', options: [], handlers: {},
     addEventListener(event, callback) { this.handlers[event] = callback; },
     setAttribute() {},
+    svg: { innerHTML: '' },
+    querySelector(selector) { return selector === 'svg' ? this.svg : null; },
     replaceChildren() { this.options = []; this.value = ''; },
     add(option) { this.options.push(option); },
   }]));
@@ -174,21 +176,66 @@ test('client registers, reports lost assignments and permits an explicit retry',
   vm.runInContext(source, context);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(elements.heading.textContent, 'Aktuell ist kein Turnier aktiv.');
+  assert.equal(elements.boardLabel.hidden, true);
   await nextUpdate();
-  assert.equal(elements.heading.textContent, 'Turnier A – Dartboard 1');
+  assert.equal(elements.heading.textContent, 'Turnier A');
+  assert.equal(elements.boardLabel.textContent, 'Dartboard 1');
+  assert.equal(elements.boardLabel.hidden, false);
+  assert.equal(elements.message.textContent, '');
   assert.equal(elements.registration.hidden, false);
   now += 15000;
   await nextUpdate();
   assert.equal(elements.message.textContent, 'Zuordnung verloren');
+  assert.equal(elements.boardLabel.hidden, true);
   assert.equal(elements.retry.hidden, false);
   await nextUpdate();
   assert.equal(requests.filter((request) => request.url === '/api/client/session').length, 2);
   elements.retry.handlers.click();
   await nextUpdate();
-  assert.equal(elements.heading.textContent, 'Turnier A – Dartboard 2');
+  assert.equal(elements.heading.textContent, 'Turnier A');
+  assert.equal(elements.boardLabel.textContent, 'Dartboard 2');
   assert.equal(JSON.parse(requests.filter((request) => request.url === '/api/client/session').at(-1).options.body).retry, true);
   await nextUpdate();
-  assert.equal(elements.connection.textContent, 'Keine Verbindung');
+  assert.equal(elements.heading.textContent, 'Verbindung zum Backend fehlgeschlagen.');
+});
+
+test('health icons reflect backend and database failures and recovery', async () => {
+  const elements = makeElements();
+  let backend = true;
+  let database = true;
+  const context = vm.createContext({
+    document: { getElementById: (id) => elements[id] },
+    window: { setTimeout() {}, setInterval() {} },
+    Date,
+    Option: function Option(text, value) { this.text = text; this.value = value; },
+    fetch: async (url) => {
+      if (url === '/api/client/tournament') return { ok: true, json: async () => ({ ok: true, data: null }) };
+      if (!backend) throw new Error('offline');
+      if (url === '/api/health') return { ok: true, json: async () => ({ status: 'ok', service: 'backend' }) };
+      return { ok: database, json: async () => ({ ok: database, checks: { database: database ? 'ok' : 'error' } }) };
+    },
+    console: { error() {} },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(elements.backendHealthStatus.className, /is-available/);
+  assert.match(elements.backendHealthStatus.svg.innerHTML, /<rect/);
+  assert.match(elements.databaseHealthStatus.svg.innerHTML, /m16 19 2 2 4-4/);
+  database = false;
+  await vm.runInContext('refreshHealth()', context);
+  assert.match(elements.backendHealthStatus.className, /is-available/);
+  assert.match(elements.databaseHealthStatus.className, /is-unavailable/);
+  assert.match(elements.databaseHealthStatus.svg.innerHTML, /m17 17 5 5/);
+  backend = false;
+  await vm.runInContext('refreshHealth()', context);
+  assert.match(elements.backendHealthStatus.className, /is-unavailable/);
+  assert.match(elements.backendHealthStatus.svg.innerHTML, /m2 2 20 20/);
+  assert.match(elements.databaseHealthStatus.className, /is-unavailable/);
+  backend = true;
+  database = true;
+  await vm.runInContext('refreshHealth()', context);
+  assert.match(elements.backendHealthStatus.className, /is-available/);
+  assert.match(elements.databaseHealthStatus.svg.innerHTML, /m16 19 2 2 4-4/);
 });
 
 test('participant registration retains failed input and discards it on tournament start', async () => {

@@ -1,4 +1,4 @@
-const connection = document.getElementById('connection');
+const boardLabel = document.getElementById('boardLabel');
 const heading = document.getElementById('heading');
 const message = document.getElementById('message');
 const retryButton = document.getElementById('retry');
@@ -30,6 +30,13 @@ let registrationGeneration = 0;
 let registrationRequest = 0;
 let nextOptionsRefresh = 0;
 let submitting = false;
+let connectionFailed = false;
+
+function setAssignedBoard(board) {
+  assignedBoard = board;
+  boardLabel.hidden = board === null;
+  boardLabel.textContent = board === null ? '' : `Dartboard ${board}`;
+}
 
 function resetRegistration() {
   registrationGeneration += 1;
@@ -121,6 +128,7 @@ async function loadRegistrationOptions() {
       if (result.code === 'CLIENT_UNAUTHORIZED') {
         registration.hidden = true;
         assignmentLost = true;
+        setAssignedBoard(null);
         retryButton.hidden = false;
       }
       throw new Error(result.detail || 'Die Auswahl konnte nicht geladen werden.');
@@ -175,6 +183,7 @@ form.addEventListener('submit', async (event) => {
       if (result.code === 'CLIENT_UNAUTHORIZED') {
         registration.hidden = true;
         assignmentLost = true;
+        setAssignedBoard(null);
         retryButton.hidden = false;
         message.textContent = result.detail;
       }
@@ -210,10 +219,16 @@ function updateTournamentDetails(tournament) {
 }
 
 async function refreshHealth() {
+  const icons = {
+    server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2" /><rect width="20" height="8" x="2" y="14" rx="2" ry="2" /><line x1="6" x2="6.01" y1="6" y2="6" /><line x1="6" x2="6.01" y1="18" y2="18" />',
+    serverOff: '<path d="M7 2h13a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-5" /><path d="M10 10 2.5 2.5C2 2 2 2.5 2 5v3a2 2 0 0 0 2 2h6z" /><path d="M22 17v-1a2 2 0 0 0-2-2h-1" /><path d="M4 14a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h16.5l1-.5.5.5-8-8H4z" /><path d="M6 18h.01" /><path d="m2 2 20 20" />',
+    databaseCheck: '<path d="m16 19 2 2 4-4" /><path d="M21 13.127V5" /><path d="M3 12A9 3 0 0 0 21 12" /><path d="M3 5V19A9 3 0 0 0 13.318 21.968" /><ellipse cx="12" cy="5" rx="9" ry="3" />',
+    databaseX: '<path d="m17 17 5 5" /><path d="M19.323 13.744A9 3 0 0 0 21 12" /><path d="M21 13.127V5" /><path d="m22 17-5 5" /><path d="M3 12A9 3 0 0 0 13.563 14.954" /><path d="M3 5V19A9 3 0 0 0 13 21.981" /><ellipse cx="12" cy="5" rx="9" ry="3" />'
+  };
   await Promise.all([
-    ['/api/health', 'backendHealthStatus', 'Backend', (data) => data.status === 'ok' && data.service === 'backend'],
-    ['/api/ready', 'databaseHealthStatus', 'Datenbank', (data) => data.ok === true && data.checks?.database === 'ok']
-  ].map(async ([url, id, label, isAvailable]) => {
+    ['/api/health', 'backendHealthStatus', 'Backend', (data) => data.status === 'ok' && data.service === 'backend', icons.server, icons.serverOff],
+    ['/api/ready', 'databaseHealthStatus', 'Datenbank', (data) => data.ok === true && data.checks?.database === 'ok', icons.databaseCheck, icons.databaseX]
+  ].map(async ([url, id, label, isAvailable, availableIcon, unavailableIcon]) => {
     const element = document.getElementById(id);
     let available = false;
     try {
@@ -225,6 +240,7 @@ async function refreshHealth() {
     element.className = `icon-button service-indicator ${available ? 'is-available' : 'is-unavailable'}`;
     element.title = `${label}: ${available ? 'erreichbar' : 'nicht erreichbar'}`;
     element.setAttribute('aria-label', element.title);
+    element.querySelector('svg').innerHTML = available ? availableIcon : unavailableIcon;
   }));
 }
 
@@ -241,12 +257,15 @@ async function updateTournament() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const result = await response.json();
     if (!result.ok) throw new Error(result.message || 'Ungültige Antwort');
+    if (connectionFailed) {
+      connectionFailed = false;
+      void refreshHealth();
+    }
     updateTournamentDetails(result.data);
-    connection.textContent = 'Verbunden';
     if (!result.data) {
       if (tournamentId !== null) resetRegistration();
       tournamentId = null;
-      assignedBoard = null;
+      setAssignedBoard(null);
       registration.hidden = true;
       assignmentLost = false;
       retryButton.hidden = true;
@@ -257,16 +276,16 @@ async function updateTournament() {
         resetRegistration();
         registration.hidden = true;
         tournamentId = result.data.id;
-        assignedBoard = null;
+        setAssignedBoard(null);
         nextHeartbeat = 0;
         assignmentLost = false;
         retryButton.hidden = true;
       }
+      heading.textContent = result.data.name;
       if (result.data.status === 'running') {
         if (!registration.hidden || optionsLoaded) resetRegistration();
         registration.hidden = true;
         if (assignedBoard !== null) {
-          heading.textContent = `${result.data.name} – Dartboard ${assignedBoard}`;
           message.textContent = 'Das Turnier läuft. Der Spielmodus wird noch eingerichtet.';
         }
       }
@@ -286,16 +305,16 @@ async function updateTournament() {
           } else if (session.code !== 'NO_BOARD_AVAILABLE') {
             throw new Error(session.detail || `HTTP ${sessionResponse.status}`);
           }
-          assignedBoard = null;
+          setAssignedBoard(null);
           registration.hidden = true;
           heading.textContent = result.data.name;
           message.textContent = session.detail;
         } else if (session.data && session.data.tournament.id === tournamentId) {
-          assignedBoard = session.data.boardNumber;
-          heading.textContent = `${session.data.tournament.name} – Dartboard ${session.data.boardNumber}`;
+          setAssignedBoard(session.data.boardNumber);
+          heading.textContent = session.data.tournament.name;
           message.textContent = session.data.tournament.status === 'running'
             ? 'Das Turnier läuft. Der Spielmodus wird noch eingerichtet.'
-            : 'Das Turnier ist geöffnet.';
+            : '';
           if (session.data.tournament.status === 'running') {
             if (!registration.hidden || optionsLoaded) resetRegistration();
             registration.hidden = true;
@@ -314,10 +333,11 @@ async function updateTournament() {
       }
     }
   } catch (error) {
-    connection.textContent = 'Keine Verbindung';
     heading.textContent = 'Verbindung zum Backend fehlgeschlagen.';
     message.textContent = 'Die Verbindung wird automatisch erneut geprüft.';
     console.error('Could not update client connection:', error);
+    connectionFailed = true;
+    void refreshHealth();
     nextHeartbeat = 0;
   } finally {
     window.setTimeout(updateTournament, 2000);
