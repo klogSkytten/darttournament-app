@@ -1108,6 +1108,7 @@ body::before {
 .client-connections { overflow: hidden; border: 1px solid var(--line); border-radius: 9px; background: white; }
 .client-connection-row { display: grid; grid-template-columns: minmax(140px, .7fr) minmax(0, 1.3fr) 40px; align-items: center; gap: 12px; min-height: 48px; padding: 6px 12px; border-top: 1px solid var(--line); }
 .client-connection-row:first-child { border-top: 0; }
+#clientConnectionRows .client-connection-row:first-child { border-top: 1px solid var(--line); }
 .client-connection-header { min-height: 36px; background: var(--surface-soft); color: var(--muted); font-size: 9px; font-weight: 700; }
 .client-board-label { font-size: 11px; font-weight: 650; }
 .client-id { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; }

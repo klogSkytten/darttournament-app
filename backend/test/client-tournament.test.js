@@ -27,26 +27,29 @@ test('active client tournament is persistent, unique, and protected during play'
     await new Promise((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
     listener = null;
     const base = `http://127.0.0.1:${port}`;
-    child = spawn(process.execPath, ['dist/index.js'], {
-      env: { ...process.env, DATABASE_URL: url.toString(), PORT: String(port), NODE_ENV: 'test' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    child.stdout.on('data', (data) => { output += data; });
-    child.stderr.on('data', (data) => { output += data; });
-    let ready = false;
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      if (child.exitCode !== null) break;
-      try {
-        if ((await fetch(`${base}/api/ready`)).ok) {
-          ready = true;
-          break;
+    const startBackend = async () => {
+      child = spawn(process.execPath, ['dist/index.js'], {
+        env: { ...process.env, DATABASE_URL: url.toString(), PORT: String(port), NODE_ENV: 'test' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      child.stdout.on('data', (data) => { output += data; });
+      child.stderr.on('data', (data) => { output += data; });
+      let ready = false;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if (child.exitCode !== null) break;
+        try {
+          if ((await fetch(`${base}/api/ready`)).ok) {
+            ready = true;
+            break;
+          }
+        } catch {
+          // The server may not have started listening yet.
         }
-      } catch {
-        // The server may not have started listening yet.
+        await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    assert.ok(ready, `Backend did not start: ${output}`);
+      assert.ok(ready, `Backend did not start: ${output}`);
+    };
+    await startBackend();
     const request = async (path, method, body) => {
       const response = await fetch(`${base}${path}`, {
         method,
@@ -56,6 +59,7 @@ test('active client tournament is persistent, unique, and protected during play'
       return { status: response.status, ...(await response.json()) };
     };
     assert.equal((await request('/api/client/tournament', 'GET')).data, null);
+    assert.equal((await request('/api/client/session', 'POST', {})).data, null);
     const first = (await request('/api/tournaments', 'POST', { name: 'First' })).data;
     const second = (await request('/api/tournaments', 'POST', { name: 'Second' })).data;
     const activationPath = (id) => `/api/tournaments/${id}/client-activation`;
@@ -69,6 +73,93 @@ test('active client tournament is persistent, unique, and protected during play'
     assert.equal((await admin.query(`SELECT count(*)::int AS count FROM "${schema}".tournaments WHERE client_active`)).rows[0].count, 1);
     assert.equal((await request(activationPath(first.id), 'PUT')).data.activated, true);
     assert.equal((await request('/api/client/tournament', 'GET')).data.id, first.id);
+
+    const boardPath = `/api/tournaments/${first.id}/boards`;
+    assert.equal((await request(boardPath, 'PUT', { count: 0 })).status, 422);
+    assert.equal((await request('/api/client/session', 'POST', {})).code, 'NO_BOARD_AVAILABLE');
+    assert.equal((await request(boardPath, 'PUT', { count: 2 })).status, 200);
+    assert.equal((await request(`/api/tournaments/${first.id}`, 'GET')).data.dartboard_count, 2);
+    const session = async (cookie, body = {}, extraHeaders = {}) => {
+      const response = await fetch(`${base}/api/client/session`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}), ...extraHeaders },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, cookie: response.headers.get('set-cookie'), body: await response.json() };
+    };
+    const attempts = await Promise.all(Array.from({ length: 5 }, () => session()));
+    const assigned = attempts.filter((result) => result.status === 201);
+    assert.equal(assigned.length, 2);
+    assert.deepEqual(assigned.map((result) => result.body.data.boardNumber).sort(), [1, 2]);
+    assert.ok(attempts.filter((result) => result.status === 409).every((result) => result.body.code === 'NO_BOARD_AVAILABLE'));
+    for (const result of assigned) {
+      assert.match(result.cookie, /Max-Age=86400/);
+      assert.match(result.cookie, /HttpOnly/);
+      assert.match(result.cookie, /SameSite=Strict/);
+      assert.match(result.cookie, /Path=\//);
+      assert.doesNotMatch(result.cookie, /Secure/);
+    }
+    const firstCookie = assigned[0].cookie.split(';')[0];
+    const secondCookie = assigned[1].cookie.split(';')[0];
+    const storedHashes = await admin.query(
+      `SELECT client_secret_hash FROM "${schema}".tournament_board_clients WHERE tournament_id = $1`,
+      [first.id],
+    );
+    assert.ok(storedHashes.rows.every((row) => row.client_secret_hash !== firstCookie.split('=')[1]));
+    const firstBoard = assigned[0].body.data.boardNumber;
+    assert.equal((await session(firstCookie)).body.data.boardNumber, firstBoard);
+    child.kill();
+    await once(child, 'exit');
+    await startBackend();
+    assert.equal((await session(firstCookie)).body.data.boardNumber, firstBoard);
+    assert.equal((await request(boardPath, 'PUT', { count: 1 })).code, 'BOARD_IN_USE');
+
+    await admin.query(
+      `UPDATE "${schema}".tournament_board_clients SET last_heartbeat_at = now() - interval '61 seconds'
+       WHERE board_number = $1 AND tournament_id = $2`,
+      [firstBoard, first.id],
+    );
+    let clients = (await request(`/api/tournaments/${first.id}/clients`, 'GET')).data;
+    assert.equal(clients.find((row) => row.boardNumber === firstBoard).online, false);
+    assert.equal((await session(firstCookie)).body.data.boardNumber, firstBoard);
+    clients = (await request(`/api/tournaments/${first.id}/clients`, 'GET')).data;
+    assert.equal(clients.find((row) => row.boardNumber === firstBoard).online, true);
+    const firstId = clients.find((row) => row.boardNumber === firstBoard).clientId;
+    assert.equal((await request(`/api/tournaments/${first.id}/clients/${firstId}`, 'DELETE')).status, 200);
+    assert.equal((await session(firstCookie)).body.code, 'BOARD_ASSIGNMENT_LOST');
+    const replacement = await session(null, {}, { 'X-Forwarded-Proto': 'https' });
+    assert.equal(replacement.body.data.boardNumber, firstBoard);
+    assert.match(replacement.cookie, /Secure/);
+    assert.equal((await session(firstCookie, { retry: true })).body.code, 'NO_BOARD_AVAILABLE');
+    assert.equal((await session(secondCookie)).status, 200);
+
+    await admin.query(
+      `UPDATE "${schema}".tournament_board_clients SET reservation_expires_at = now() - interval '1 second'
+       WHERE board_number = $1 AND tournament_id = $2`,
+      [firstBoard, first.id],
+    );
+    const afterTimeout = await session();
+    assert.equal(afterTimeout.body.data.boardNumber, firstBoard);
+    assert.equal((await session(replacement.cookie.split(';')[0])).body.code, 'BOARD_ASSIGNMENT_LOST');
+    assert.equal((await session(replacement.cookie.split(';')[0], { retry: true })).body.code, 'NO_BOARD_AVAILABLE');
+    await admin.query(
+      `UPDATE "${schema}".tournament_board_clients SET token_expires_at = now() - interval '1 second'
+       WHERE board_number = $1 AND tournament_id = $2`,
+      [firstBoard, first.id],
+    );
+    assert.equal((await session(afterTimeout.cookie.split(';')[0])).body.code, 'BOARD_ASSIGNMENT_LOST');
+    assert.equal((await session()).body.data.boardNumber, firstBoard);
+    clients = (await request(`/api/tournaments/${first.id}/clients`, 'GET')).data;
+    const boardTwo = clients.find((row) => row.boardNumber === 2);
+    assert.equal((await request(`/api/tournaments/${first.id}/clients/${boardTwo.clientId}`, 'DELETE')).status, 200);
+    assert.equal((await request(boardPath, 'PUT', { count: 1 })).status, 200);
+
+    assert.equal((await request(`/api/tournaments/${second.id}/boards`, 'PUT', { count: 1 })).status, 200);
+    assert.equal((await request(activationPath(second.id), 'PUT')).data.activated, true);
+    const newTournamentSession = await session(secondCookie);
+    assert.equal(newTournamentSession.body.data.tournament.id, second.id);
+    assert.notEqual(newTournamentSession.cookie.split(';')[0], secondCookie);
+    assert.equal((await request(activationPath(first.id), 'PUT')).data.activated, true);
 
     await admin.query(`UPDATE "${schema}".tournaments SET status = 'running' WHERE id = $1`, [first.id]);
     const blocked = await request(activationPath(second.id), 'PUT');

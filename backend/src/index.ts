@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { config } from './config.js';
 import { bootstrapDatabase, cleanupLocalData, database, resetDatabase } from './database.js';
 import { parseGeneralSettings } from './settings.js';
+import { clientRouter } from './clients.js';
 
 const app = express();
 
@@ -280,6 +281,7 @@ function isTournamentDraw(value: unknown, tournamentEntryIds: string[]): value i
 }
 
 app.use(express.json());
+app.use(clientRouter);
 
 app.get('/api/settings', async (_req, res) => {
   try {

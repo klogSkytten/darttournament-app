@@ -113,6 +113,58 @@ test('opening a running tournament does not activate a different client tourname
   assert.equal(requests.some((request) => request.url.endsWith('/client-activation')), false);
 });
 
+test('opening a tournament restores its own board count without carrying over client rows', async () => {
+  const { context } = await createApp();
+  vm.runInContext(`
+    state.tournaments = [
+      { id: 'first', name: 'First', status: 'open', dartboard_count: 4 },
+      { id: 'second', name: 'Second', status: 'open', dartboard_count: 0 }
+    ];
+  `, context);
+  await vm.runInContext(`openTournament('first')`, context);
+  assert.equal(vm.runInContext('state.configuration.boardCount', context), '4');
+  vm.runInContext(`state.clientConnections = [{ clientId: 'old', boardNumber: 1 }]`, context);
+  await vm.runInContext(`openTournament('second')`, context);
+  assert.equal(vm.runInContext('state.configuration.boardCount', context), '');
+  assert.equal(vm.runInContext('state.clientConnections.length', context), 0);
+});
+
+test('board count changes are saved and rejected changes restore the last saved value', async () => {
+  const { context, elements, requests } = await createApp();
+  const handlers = {};
+  const control = {
+    id: 'boardCount', type: 'number', value: '2', validity: { valid: true },
+    addEventListener(event, callback) { handlers[event] = callback; }
+  };
+  elements.boardCount = control;
+  context.document.querySelectorAll = (selector) => selector === '[data-config]' ? [control] : [];
+  const originalFetch = context.fetch;
+  let reject = false;
+  context.fetch = async (url, options) => {
+    if (!url.endsWith('/boards')) return originalFetch(url, options);
+    requests.push({ url, options });
+    return reject
+      ? { ok: false, json: async () => ({ message: 'Board belegt' }) }
+      : { ok: true, json: async () => ({ ok: true }) };
+  };
+  vm.runInContext(`
+    state.currentTournamentId = 'first';
+    state.tournaments = [{ id: 'first', dartboard_count: 2 }];
+    state.configuration.boardCount = '2';
+    bindStepActions();
+  `, context);
+  control.value = '4';
+  await handlers.change();
+  assert.equal(vm.runInContext('state.configuration.boardCount', context), '4');
+  assert.deepEqual(JSON.parse(requests.at(-1).options.body), { count: 4 });
+  reject = true;
+  control.value = '1';
+  await handlers.change();
+  assert.equal(control.value, '4');
+  assert.equal(vm.runInContext('state.configuration.boardCount', context), '4');
+  assert.equal(elements.notice.textContent, 'Board belegt');
+});
+
 test('qualifier input is disabled when fewer than four participants are registered', async () => {
   const { context } = await createApp();
   for (const [count, expectedDisabled] of [[3, true], [4, false]]) {

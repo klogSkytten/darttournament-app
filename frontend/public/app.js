@@ -242,6 +242,7 @@ function setActiveView(viewId) {
   if (state.activeView === 3) {
     renderStepNavigation();
     document.getElementById('workflowTournamentName').textContent = state.currentTournamentName;
+    if (state.currentStep === 8) void refreshClientConnections();
   }
   if (state.activeView === 2) loadSettingsView();
   hideNotice();
@@ -1988,23 +1989,44 @@ function renderClientsStep(section) {
       <article class="surface-inset client-connections-card">
         <div class="form-section-header"><div><h2>Verbindungen</h2><p class="subtle-copy">Status der registrierten Clients.</p></div></div>
         <div class="client-connections">
-          <div class="client-connection-row client-connection-header"><span>Dartboard</span><span>Client-ID</span><span class="client-connection-action"></span></div>
-          ${connectionRows}
+          <div class="client-connection-row client-connection-header"><span>Dartboard</span><span>Client-ID / Status</span><span class="client-connection-action"></span></div>
+          <div id="clientConnectionRows">${connectionRows}</div>
         </div>
       </article>
-    </div>
-    <div class="alert alert-info info-banner info-banner-after"><strong>Info:</strong> Die Client-Registrierung und Verbindungsliste werden mit der Backend-API verbunden.</div>`;
+    </div>`;
 }
 
 function renderClientConnection(client) {
   const clientId = String(client.clientId);
   return `<div class="client-connection-row">
     <span class="client-board-label">Dartboard ${escapeHtml(String(client.boardNumber))}</span>
-    <code class="client-id">${escapeHtml(clientId)}</code>
+    <span><code class="client-id">${escapeHtml(clientId)}</code><br>${client.online ? 'Online' : 'Offline (reserviert)'}</span>
     <button class="icon-button client-disconnect-button" type="button" data-disconnect-client="${escapeHtml(clientId)}" aria-label="Client ${escapeHtml(clientId)} trennen" title="Verbindung trennen">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 5 3-3" /><path d="m2 22 3-3" /><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z" /><path d="M7.5 13.5 10 11" /><path d="M10.5 16.5 13 14" /><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z" /></svg>
     </button>
   </div>`;
+}
+
+async function refreshClientConnections() {
+  const tournamentId = state.currentTournamentId;
+  if (!tournamentId || state.activeView !== 3 || state.currentStep !== 8) return;
+  try {
+    const result = await apiRequest(`/api/tournaments/${encodeURIComponent(tournamentId)}/clients`);
+    if (state.currentTournamentId !== tournamentId || state.currentStep !== 8 || state.activeView !== 3) return;
+    state.clientConnections = result.data;
+    const rows = document.getElementById('clientConnectionRows');
+    if (rows) {
+      rows.innerHTML = state.clientConnections.length
+        ? state.clientConnections.map(renderClientConnection).join('')
+        : '<div class="client-connections-empty">Noch keine Clients verbunden.</div>';
+    }
+  } catch (error) {
+    if (state.currentTournamentId === tournamentId && state.currentStep === 8 && state.activeView === 3) {
+      const rows = document.getElementById('clientConnectionRows');
+      if (rows) rows.innerHTML = '<div class="client-connections-empty">Client-Status konnte nicht geladen werden.</div>';
+      console.error('Could not load client connections:', error);
+    }
+  }
 }
 
 function renderClientQrCode() {
@@ -2904,6 +2926,8 @@ function bindStepActions() {
       state.currentTournamentDate = tournament.tournament_date;
       state.currentTournamentStatus = tournament.status || 'draft';
       state.participationFeeEnabled = tournament.participation_fee_enabled === true;
+      state.configuration.boardCount = tournament.dartboard_count ? String(tournament.dartboard_count) : '';
+      if (!isEditing) state.clientConnections = [];
       await loadData();
       if (!isEditing) {
         try {
@@ -2987,6 +3011,38 @@ function bindStepActions() {
     control.addEventListener('change', async () => {
       const configKey = control.type === 'radio' ? control.name : control.id;
       if (!configKey || (control.type === 'radio' && !control.checked)) return;
+      if (configKey === 'boardCount') {
+        const previousValue = state.configuration.boardCount ?? '';
+        const tournamentId = state.currentTournamentId;
+        const count = Number(control.value);
+        if (!control.value || !control.validity.valid || !Number.isInteger(count)) {
+          control.value = previousValue;
+          updateTournamentMetrics();
+          showNotice('Bitte eine gültige Boardanzahl ab 1 eingeben.', 'warning');
+          return;
+        }
+        control.disabled = true;
+        try {
+          await apiRequest(`/api/tournaments/${encodeURIComponent(tournamentId)}/boards`, {
+            method: 'PUT',
+            body: JSON.stringify({ count })
+          });
+          const tournament = state.tournaments.find((item) => item.id === tournamentId);
+          if (tournament) tournament.dartboard_count = count;
+          if (state.currentTournamentId === tournamentId) {
+            state.configuration.boardCount = String(count);
+            showNotice('Die Boardanzahl wurde gespeichert.', 'success');
+            void refreshClientConnections();
+          }
+        } catch (error) {
+          control.value = previousValue;
+          showNotice(error.message, 'error');
+        } finally {
+          control.disabled = false;
+        }
+        updateTournamentMetrics();
+        return;
+      }
       const previousGroupPhaseEnabled = state.configuration.groupPhaseEnabled !== false;
       if (configKey === 'groupCount' && (!control.value || !control.validity.valid)) {
         control.value = String(currentGroupCount());
@@ -3069,12 +3125,6 @@ function bindStepActions() {
     });
   });
   syncPhaseDependencies();
-
-  stepContentElement.querySelectorAll('[data-disconnect-client]').forEach((button) => {
-    button.addEventListener('click', () => {
-      showNotice('Das Trennen von Clients ist noch nicht mit der Backend-API verbunden.', 'warning');
-    });
-  });
 
   document.getElementById('drawButton')?.addEventListener('click', async () => {
     if (hasDraw()) {
@@ -3324,6 +3374,8 @@ async function openTournament(id) {
   state.currentTournamentDate = tournament.tournament_date;
   state.currentTournamentStatus = tournament.status || 'draft';
   state.participationFeeEnabled = tournament.participation_fee_enabled === true;
+  state.configuration.boardCount = tournament.dartboard_count ? String(tournament.dartboard_count) : '';
+  state.clientConnections = [];
   state.currentStep = ['running', 'finished'].includes(state.currentTournamentStatus) ? 10 : 3;
   state.tournamentMatches = [];
   state.activeTournamentPhase = null;
@@ -3352,6 +3404,8 @@ document.addEventListener('click', (event) => {
     state.currentTournamentDate = null;
     state.currentTournamentStatus = 'draft';
     state.participationFeeEnabled = true;
+    state.configuration.boardCount = '';
+    state.clientConnections = [];
     state.tournamentMatches = [];
     state.activeTournamentPhase = null;
     state.currentStep = 3;
@@ -3372,6 +3426,20 @@ document.addEventListener('click', (event) => {
   const tournamentControl = event.target.closest('[data-open-tournament]');
   if (tournamentControl) {
     void openTournament(tournamentControl.dataset.openTournament);
+  }
+});
+
+stepContentElement.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-disconnect-client]');
+  if (!button || !state.currentTournamentId) return;
+  try {
+    await apiRequest(`/api/tournaments/${encodeURIComponent(state.currentTournamentId)}/clients/${encodeURIComponent(button.dataset.disconnectClient)}`, {
+      method: 'DELETE'
+    });
+    await refreshClientConnections();
+    showNotice('Der Client wurde getrennt.', 'success');
+  } catch (error) {
+    showNotice(error.message, 'error');
   }
 });
 
@@ -3434,3 +3502,4 @@ loadData();
 loadGeneralSettings();
 loadTestTools();
 window.setInterval(refreshHeaderStatuses, 15000);
+window.setInterval(refreshClientConnections, 5000);

@@ -339,6 +339,13 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
         UNIQUE (tournament_id, board_number)
       );
 
+      ALTER TABLE tournament_board_clients
+        ADD COLUMN IF NOT EXISTS token_expires_at TIMESTAMPTZ;
+
+      UPDATE tournament_board_clients
+      SET token_expires_at = created_at + interval '24 hours'
+      WHERE token_expires_at IS NULL;
+
       CREATE OR REPLACE FUNCTION validate_tournament_entry_member()
       RETURNS TRIGGER
       LANGUAGE plpgsql

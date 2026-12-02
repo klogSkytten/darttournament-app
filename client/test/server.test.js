@@ -46,20 +46,34 @@ test('client route and its assets are served without capturing unrelated paths',
   }
 });
 
-test('client updates the active tournament and reports connection failures', async () => {
-  const elements = Object.fromEntries(['connection', 'heading', 'message'].map((id) => [id, { textContent: '' }]));
+test('client registers, reports lost assignments and permits an explicit retry', async () => {
+  let retry;
+  const elements = Object.fromEntries(['connection', 'heading', 'message', 'retry'].map((id) => [id, {
+    textContent: '', hidden: false, addEventListener(_event, callback) { retry = callback; },
+  }]));
+  const tournament = { id: 'first', name: 'Turnier A', status: 'open' };
   const responses = [
-    { ok: true, data: null },
-    { ok: true, data: { name: 'Turnier A', status: 'open' } },
-    { ok: true, data: { name: 'Turnier A', status: 'running' } },
+    [200, { ok: true, data: null }],
+    [200, { ok: true, data: tournament }],
+    [201, { ok: true, data: { tournament, boardNumber: 1 } }],
+    [200, { ok: true, data: tournament }],
+    [403, { code: 'BOARD_ASSIGNMENT_LOST', detail: 'Zuordnung verloren' }],
+    [200, { ok: true, data: tournament }],
+    [200, { ok: true, data: tournament }],
+    [201, { ok: true, data: { tournament, boardNumber: 2 } }],
   ];
+  const requests = [];
+  let now = 0;
   let nextUpdate;
   const context = vm.createContext({
     document: { getElementById: (id) => elements[id] },
     window: { setTimeout: (callback) => { nextUpdate = callback; } },
-    fetch: async () => {
+    Date: { now: () => now },
+    fetch: async (url, options) => {
+      requests.push({ url, options });
       if (!responses.length) throw new Error('offline');
-      return { ok: true, json: async () => responses.shift() };
+      const [status, data] = responses.shift();
+      return { ok: status < 400, status, json: async () => data };
     },
     console: { error() {} },
   });
@@ -68,10 +82,18 @@ test('client updates the active tournament and reports connection failures', asy
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(elements.heading.textContent, 'Aktuell ist kein Turnier aktiv.');
   await nextUpdate();
-  assert.equal(elements.heading.textContent, 'Turnier A');
-  assert.match(elements.message.textContent, /Client-Registrierung/);
+  assert.equal(elements.heading.textContent, 'Turnier A – Dartboard 1');
+  assert.match(elements.message.textContent, /Teilnehmerregistrierung/);
+  now += 15000;
   await nextUpdate();
-  assert.match(elements.message.textContent, /Spielmodus/);
+  assert.equal(elements.message.textContent, 'Zuordnung verloren');
+  assert.equal(elements.retry.hidden, false);
+  await nextUpdate();
+  assert.equal(requests.filter((request) => request.url === '/api/client/session').length, 2);
+  retry();
+  await nextUpdate();
+  assert.equal(elements.heading.textContent, 'Turnier A – Dartboard 2');
+  assert.equal(JSON.parse(requests.at(-1).options.body).retry, true);
   await nextUpdate();
   assert.equal(elements.connection.textContent, 'Keine Verbindung');
 });
