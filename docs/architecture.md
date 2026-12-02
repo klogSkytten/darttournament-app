@@ -33,3 +33,13 @@ tournament starts. The backend checks the assignment and tournament status
 within the registration transaction. Existing individual entries can be
 merged into a team; only the admin interface can change team names. A
 tournament is limited to 256 entries, enforced under the tournament lock.
+The registration screen refreshes its participant choices and entry overview
+every five seconds without resetting in-progress input. Already registered
+individuals are excluded from the participant choice but remain selectable as
+team partners. The admin participant view
+also refreshes while open. The header counts online clients of the active
+tournament, excluding offline reservations.
+
+The client image includes copies of the frontend branding, watermark and avatar
+assets so it can serve its own interface. Keep these copies synchronized when
+updating the corresponding files in `frontend/public`.

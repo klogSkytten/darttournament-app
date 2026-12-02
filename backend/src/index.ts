@@ -451,7 +451,7 @@ app.get('/api/tournaments', async (_req, res) => {
 app.get('/api/client/tournament', async (_req, res) => {
   try {
     const result = await database.query(
-      `SELECT id, name, status FROM tournaments
+      `SELECT id, name, status, to_char(tournament_date, 'YYYY-MM-DD') AS tournament_date FROM tournaments
        WHERE client_active AND status IN ('draft', 'open', 'running')`,
     );
     return res.status(200).json({ ok: true, data: result.rows[0] ?? null });

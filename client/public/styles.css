@@ -1,53 +1,92 @@
 :root {
-  color-scheme: dark;
-  font-family: system-ui, sans-serif;
-  background: #111827;
-  color: #f8fafc;
+  color-scheme: light;
+  font-family: "Segoe UI", Arial, sans-serif;
+  color: #1e293b;
+  background: #f8fafc;
+  --prime: #12355b;
+  --sec: #d4af37;
+  --ink: #1e293b;
+  --line: #e2e8f0;
+  --muted: #64748b;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --board-ink: var(--prime);
+  --board-opacity: .03;
 }
-
-body {
-  margin: 0;
-  padding: 2rem;
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; background: #f8fafc; font-size: 14px; }
+button, input, select { font: inherit; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid rgb(212 175 55 / 55%); outline-offset: 2px;
 }
-
-main {
-  max-width: 42rem;
-  margin: 0 auto;
-}
-
-section {
-  padding: 1.5rem;
-  border: 1px solid #475569;
-  border-radius: 0.75rem;
-  background: #1e293b;
-}
-
-section + section {
-  margin-top: 1rem;
-}
-
-form {
-  display: grid;
-  gap: 0.6rem;
-}
-
-#newPersonFields:not([hidden]) {
-  display: grid;
-  gap: 0.6rem;
-}
-
-input, select, button {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 2.75rem;
-  padding: 0.55rem;
-  font: inherit;
-}
-
-button {
-  cursor: pointer;
-}
-
-button:disabled {
-  cursor: wait;
+[hidden] { display: none !important; }
+.app-frame { position: relative; z-index: 1; display: grid; grid-template-rows: 64px minmax(0, 1fr) 38px; min-height: 100dvh; height: 100dvh; }
+.topbar, .bottombar { display: flex; align-items: center; justify-content: space-between; }
+.topbar { padding: 0 34px; border-bottom: 1px solid var(--line); }
+.brand img { display: block; width: 187px; height: auto; }
+.topbar-actions { display: flex; align-items: center; gap: 7px; }
+.language-indicator { display: grid; min-width: 28px; height: 35px; place-items: center; color: var(--muted); font-size: 12px; font-weight: 700; }
+.header-divider { width: 1px; height: 22px; margin: 0 5px 0 2px; background: var(--line); }
+.icon-button { display: grid; width: 35px; height: 35px; place-items: center; color: #94a3b8; }
+.icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.service-indicator.is-available { color: var(--success); }
+.service-indicator.is-unavailable { color: #dc2626; }
+main { width: min(100%, 760px); margin: 0 auto; padding: 20px; overflow-y: auto; }
+.connection-status { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
+.surface-inset { padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: rgb(255 255 255 / 75%); }
+.form-section, .tournament-card { margin-bottom: 16px; }
+.tournament-card { display: flex; align-items: flex-start; gap: 14px; }
+.tournament-logo { width: 48px; height: 48px; }
+.tournament-details { flex: 1; min-width: 0; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 19px; overflow-wrap: anywhere; }
+h2 { font-size: 16px; margin-bottom: 15px; }
+p { color: var(--muted); }
+.tournament-details p { margin-top: 6px; }
+.status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 20px; background: #f1f5f9; color: #64748b; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.status-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #94a3b8; }
+.status-pill.is-open { background: #fff6e5; color: #a16207; }
+.status-pill.is-open::before { background: var(--warning); }
+.status-pill.is-running { background: #e8fbf4; color: #047857; }
+.status-pill.is-running::before { background: var(--success); }
+form, #newPersonFields:not([hidden]), #teamFields:not([hidden]) { display: grid; gap: 8px; }
+form { gap: 10px; }
+label { font-size: 12px; font-weight: 600; }
+input:not([type="checkbox"]), select { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: white; color: var(--ink); }
+.team-toggle { display: flex; align-items: center; gap: 8px; }
+.team-toggle input { width: 18px; height: 18px; accent-color: var(--prime); }
+#teamFields p { font-size: 12px; }
+.button { min-height: 40px; padding: 9px 16px; border: 0; border-radius: 8px; font-weight: 700; cursor: pointer; }
+.button-primary { background: var(--sec); color: var(--prime); }
+.button-primary:hover:not(:disabled) { background: #c9a227; }
+.button:disabled { opacity: .6; cursor: not-allowed; }
+#retry { margin-top: 10px; }
+#registrationStatus:not(:empty) { margin-top: 12px; }
+.muted { color: var(--muted); }
+.participant-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.participant-tile { display: flex; min-width: 0; min-height: 56px; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: white; }
+.participant-tile img { width: 36px; height: 36px; flex: 0 0 36px; }
+.participant-tile img.is-team { width: 56px; flex-basis: 56px; }
+.participant-tile strong { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.bottombar { position: relative; padding: 0 34px; border-top: 1px solid var(--line); font-size: 10px; }
+.footer-spacer, .footer-version { width: 80px; }
+.footer-credit { position: absolute; left: 50%; display: inline-flex; align-items: center; gap: 4px; color: #64748b; transform: translateX(-50%); white-space: nowrap; }
+.footer-credit strong { color: #475569; }
+.footer-icon { display: inline-block; width: 13px; height: 13px; flex: 0 0 auto; }
+.footer-heart { fill: #ff1744; }
+.footer-beer { width: 16px; height: 16px; overflow: visible; }
+.beer-liquid { fill: #f2b632; }
+.beer-foam { fill: #fff3bd; }
+.beer-outline { fill: none; stroke: var(--ink); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.footer-copilot { fill: var(--ink); }
+.footer-version { color: #64748b; text-align: right; }
+@media (max-width: 600px) {
+  .topbar { padding: 0 12px; }
+  .brand img { width: 145px; }
+  main { padding: 14px; }
+  .surface-inset { padding: 14px; }
+  .tournament-card { flex-wrap: wrap; }
+  .tournament-logo { width: 38px; height: 38px; }
+  .bottombar { padding: 0 12px; font-size: 9px; }
+  .footer-spacer, .footer-version { width: 55px; }
 }

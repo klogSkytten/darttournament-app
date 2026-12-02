@@ -20,7 +20,7 @@ async function createApp() {
     'tournamentGroupDuration', 'tournamentLuckyDuration', 'tournamentFinalDuration',
     'workflowStatusBadge', 'workflowStatusLabel', 'workflowTournamentName',
     'refreshButton', 'resetDatabaseButton', 'databaseResetControls',
-    'backendHealthStatus', 'databaseHealthStatus', 'broadcastStatus'
+    'backendHealthStatus', 'databaseHealthStatus', 'broadcastStatus', 'clientsStatus'
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, element()]));
   const selectors = Object.fromEntries([
@@ -104,6 +104,48 @@ test('opening an unstarted tournament activates it for clients', async () => {
   await vm.runInContext(`openTournament('first')`, context);
   const activation = requests.find((request) => request.url === '/api/tournaments/first/client-activation');
   assert.equal(activation.options.method, 'PUT');
+});
+
+test('header client status counts online clients of the active tournament', async () => {
+  const { context, responses, elements } = await createApp();
+  const indicator = elements.clientsStatus;
+  const classes = new Set();
+  indicator.classList = {
+    add: (value) => classes.add(value),
+    remove: (...values) => values.forEach((value) => classes.delete(value))
+  };
+  responses['/api/client/tournament'] = { id: 'active' };
+  responses['/api/tournaments/active/clients'] = [{ online: true }, { online: false }, { online: true }];
+  await vm.runInContext('refreshClientStatus()', context);
+  assert.equal(indicator.title, '2 Clients verbunden');
+  assert.ok(classes.has('is-available'));
+  responses['/api/tournaments/active/clients'] = [{ online: false }];
+  await vm.runInContext('refreshClientStatus()', context);
+  assert.equal(indicator.title, 'Keine Clients verbunden');
+  assert.ok(classes.has('is-muted'));
+  responses['/api/client/tournament'] = null;
+  await vm.runInContext('refreshClientStatus()', context);
+  assert.equal(indicator.title, 'Keine Clients verbunden');
+});
+
+test('participant view refreshes registrations without rebuilding its form', async () => {
+  const { context, responses, elements } = await createApp();
+  elements.entriesList = { innerHTML: '' };
+  elements.entriesCount = { textContent: '' };
+  responses['/api/persons'] = [{ id: 'p' }];
+  responses['/api/teams'] = [];
+  responses['/api/tournament-entries'] = [{ id: 'e', person_id: 'p', tournament_id: 't' }];
+  vm.runInContext(`
+    state.currentTournamentId = 't';
+    state.activeView = 3;
+    state.currentStep = 4;
+    renderEntryTiles = () => 'updated tiles';
+    updateTournamentMetrics = () => {};
+  `, context);
+  await vm.runInContext('refreshParticipants()', context);
+  assert.equal(elements.entriesList.innerHTML, 'updated tiles');
+  assert.equal(elements.entriesCount.textContent, '(1)');
+  assert.equal(vm.runInContext('state.entries[0].id', context), 'e');
 });
 
 test('opening a running tournament does not activate a different client tournament', async () => {

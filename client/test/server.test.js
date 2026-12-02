@@ -12,14 +12,18 @@ function makeElements() {
     'connection', 'heading', 'message', 'retry', 'registration', 'registrationForm',
     'participantChoice', 'joinTeam', 'newPersonFields', 'firstName', 'lastName',
     'nickname', 'gender', 'registerParticipant', 'registrationStatus',
+    'teamMode', 'teamFields', 'entryCount', 'entriesList', 'tournamentDate',
+    'tournamentStatus', 'backendHealthStatus', 'databaseHealthStatus',
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, {
     textContent: '', hidden: false, value: '', options: [], handlers: {},
     addEventListener(event, callback) { this.handlers[event] = callback; },
+    setAttribute() {},
     replaceChildren() { this.options = []; this.value = ''; },
     add(option) { this.options.push(option); },
   }]));
   elements.gender.value = 'm';
+  elements.teamMode.checked = false;
   elements.registrationForm.reset = () => {
     for (const id of ['participantChoice', 'joinTeam', 'firstName', 'lastName', 'nickname']) elements[id].value = '';
     elements.gender.value = 'm';
@@ -56,7 +60,11 @@ test('client route and its assets are served without capturing unrelated paths',
     assert.ok(response, `Client did not start: ${output}`);
     assert.equal(response.status, 200);
     assert.match(await response.text(), /Dartturnier Client/);
+    assert.match(await (await fetch(`${base}/client`)).text(), new RegExp(`v${require('../package.json').version.replaceAll('.', '\\.')}`));
     assert.equal((await fetch(`${base}/client/app.js`)).status, 200);
+    for (const asset of ['logo-wordmark.svg', 'logo-icon.svg', 'bg-board.css', 'avatar.global.js']) {
+      assert.equal((await fetch(`${base}/client/${asset}`)).status, 200);
+    }
     assert.equal((await fetch(`${base}/clients`)).status, 404);
   } finally {
     if (child.exitCode === null) {
@@ -66,6 +74,70 @@ test('client route and its assets are served without capturing unrelated paths',
   }
 });
 
+test('registration refresh synchronizes entries without losing the form and keeps singles available for teams', async () => {
+  const elements = makeElements();
+  const ada = { id: 'ada', first_name: 'Ada', last_name: 'Test', registered: true };
+  const bea = { id: 'bea', first_name: 'Bea', last_name: 'Test', registered: false };
+  let data = {
+    persons: [ada, bea],
+    entries: [{ person_id: 'ada', team_name: null, members: [{ ...ada, gender: 'w' }] }]
+  };
+  let now = 0;
+  let nextUpdate;
+  const context = vm.createContext({
+    document: { getElementById: (id) => elements[id] },
+    window: {
+      setTimeout: (callback) => { nextUpdate = callback; },
+      setInterval() {},
+      Avatar: { playerUrl: () => 'avatar', teamUrl: () => 'team-avatar' }
+    },
+    Date: Object.assign(function (...args) { return new globalThis.Date(...args); }, { now: () => now }),
+    Intl,
+    Option: function Option(text, value) { this.text = text; this.value = value; },
+    fetch: async (url) => {
+      const results = {
+        '/api/health': { status: 'ok', service: 'backend' },
+        '/api/ready': { ok: true, checks: { database: 'ok' } },
+        '/api/client/tournament': { ok: true, data: { id: 't', name: 'Test', status: 'open', tournament_date: '2026-12-02' } },
+        '/api/client/session': { ok: true, data: { tournament: { id: 't', name: 'Test', status: 'open' }, boardNumber: 1 } },
+        '/api/client/registration-options': { ok: true, data }
+      };
+      return { ok: true, json: async () => results[url] };
+    },
+    console
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(elements.participantChoice.options.map((option) => option.value), ['', 'new', 'bea']);
+  assert.equal(elements.entryCount.textContent, '(1)');
+  assert.match(elements.entriesList.innerHTML, /Ada Test/);
+  assert.equal(elements.tournamentStatus.textContent, 'offen');
+  assert.match(elements.tournamentDate.textContent, /02\.12\.2026/);
+  elements.teamMode.checked = true;
+  elements.teamMode.handlers.change();
+  assert.ok(!elements.participantChoice.options.some((option) => option.value === 'ada'));
+  assert.ok(elements.joinTeam.options.some((option) => option.value === 'ada'));
+  elements.participantChoice.value = 'bea';
+  data = { persons: [ada, { ...bea, registered: true }], entries: [] };
+  now = 5000;
+  await nextUpdate();
+  assert.ok(!elements.participantChoice.options.some((option) => option.value === 'bea'));
+  assert.equal(elements.participantChoice.value, '');
+  assert.ok(elements.joinTeam.options.some((option) => option.value === 'bea'));
+  elements.participantChoice.value = 'new';
+  elements.firstName.value = 'Unfinished';
+  data = { persons: [ada], entries: [
+    { person_id: null, team_name: '<Team>', members: [{ ...ada, gender: 'w' }, { ...bea, gender: 'w' }] }
+  ] };
+  now = 10000;
+  await nextUpdate();
+  assert.equal(elements.firstName.value, 'Unfinished');
+  assert.equal(elements.participantChoice.value, 'new');
+  assert.match(elements.entriesList.innerHTML, /&lt;Team&gt;/);
+  assert.doesNotMatch(elements.entriesList.innerHTML, /<Team>/);
+  assert.equal(elements.entryCount.textContent, '(1)');
+});
+
 test('client registers, reports lost assignments and permits an explicit retry', async () => {
   const elements = makeElements();
   const tournament = { id: 'first', name: 'Turnier A', status: 'open' };
@@ -73,7 +145,7 @@ test('client registers, reports lost assignments and permits an explicit retry',
     [200, { ok: true, data: null }],
     [200, { ok: true, data: tournament }],
     [201, { ok: true, data: { tournament, boardNumber: 1 } }],
-    [200, { ok: true, data: { persons: [] } }],
+    [200, { ok: true, data: { persons: [], entries: [] } }],
     [200, { ok: true, data: tournament }],
     [403, { code: 'BOARD_ASSIGNMENT_LOST', detail: 'Zuordnung verloren' }],
     [200, { ok: true, data: tournament }],
@@ -85,10 +157,12 @@ test('client registers, reports lost assignments and permits an explicit retry',
   let nextUpdate;
   const context = vm.createContext({
     document: { getElementById: (id) => elements[id] },
-    window: { setTimeout: (callback) => { nextUpdate = callback; } },
+    window: { setTimeout: (callback) => { nextUpdate = callback; }, setInterval() {} },
     Date: { now: () => now },
     Option: function Option(text, value) { this.text = text; this.value = value; },
     fetch: async (url, options) => {
+      if (url === '/api/health') return { ok: true, json: async () => ({ status: 'ok', service: 'backend' }) };
+      if (url === '/api/ready') return { ok: true, json: async () => ({ ok: true, checks: { database: 'ok' } }) };
       requests.push({ url, options });
       if (!responses.length) throw new Error('offline');
       const [status, data] = responses.shift();
@@ -112,7 +186,7 @@ test('client registers, reports lost assignments and permits an explicit retry',
   elements.retry.handlers.click();
   await nextUpdate();
   assert.equal(elements.heading.textContent, 'Turnier A – Dartboard 2');
-  assert.equal(JSON.parse(requests.at(-1).options.body).retry, true);
+  assert.equal(JSON.parse(requests.filter((request) => request.url === '/api/client/session').at(-1).options.body).retry, true);
   await nextUpdate();
   assert.equal(elements.connection.textContent, 'Keine Verbindung');
 });
@@ -121,7 +195,7 @@ test('participant registration retains failed input and discards it on tournamen
   const elements = makeElements();
   const tournament = { id: 'first', name: 'Turnier A', status: 'open' };
   const person = { id: 'partner', first_name: 'Bea', last_name: 'Test', nickname: null };
-  const options = { persons: [person] };
+  const options = { persons: [person], entries: [] };
   const responses = [
     [200, { ok: true, data: tournament }],
     [201, { ok: true, data: { tournament, boardNumber: 1 } }],
@@ -135,10 +209,12 @@ test('participant registration retains failed input and discards it on tournamen
   let nextUpdate;
   const context = vm.createContext({
     document: { getElementById: (id) => elements[id] },
-    window: { setTimeout: (callback) => { nextUpdate = callback; } },
+    window: { setTimeout: (callback) => { nextUpdate = callback; }, setInterval() {} },
     Date: { now: () => 0 },
     Option: function Option(text, value) { this.text = text; this.value = value; },
     fetch: async (url, options) => {
+      if (url === '/api/health') return { ok: true, json: async () => ({ status: 'ok', service: 'backend' }) };
+      if (url === '/api/ready') return { ok: true, json: async () => ({ ok: true, checks: { database: 'ok' } }) };
       requests.push({ url, options });
       const [status, data] = responses.shift();
       return { ok: status < 400, status, json: async () => data };
@@ -152,6 +228,7 @@ test('participant registration retains failed input and discards it on tournamen
   assert.equal(elements.firstName.required, true);
   elements.firstName.value = 'Alex';
   elements.lastName.value = 'Test';
+  elements.teamMode.checked = true;
   elements.joinTeam.value = 'partner';
   await elements.registrationForm.handlers.submit({ preventDefault() {} });
   assert.equal(elements.firstName.value, 'Alex');

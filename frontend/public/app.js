@@ -79,12 +79,25 @@ const statusIcons = {
 };
 
 function setServiceStatus(element, status, label, detail, icon) {
-  element.classList.remove('is-checking', 'is-idle', 'is-available', 'is-unavailable');
+  element.classList.remove('is-muted', 'is-checking', 'is-idle', 'is-available', 'is-unavailable');
   element.classList.add(status);
   const title = detail ? `${label} · ${detail}` : label;
   element.setAttribute('aria-label', title);
   element.title = title;
   if (icon) element.querySelector('svg').innerHTML = icon;
+}
+
+async function refreshClientStatus() {
+  const indicator = document.getElementById('clientsStatus');
+  try {
+    const active = await apiRequest('/api/client/tournament');
+    const clients = active.data ? (await apiRequest(`/api/tournaments/${encodeURIComponent(active.data.id)}/clients`)).data : [];
+    const count = clients.filter((client) => client.online).length;
+    setServiceStatus(indicator, count ? 'is-available' : 'is-muted',
+      count ? `${count} Clients verbunden` : 'Keine Clients verbunden', '', null);
+  } catch (error) {
+    setServiceStatus(indicator, 'is-unavailable', 'Client-Status nicht verfügbar', error.message, null);
+  }
 }
 
 async function checkJsonEndpoint(url, isAvailable) {
@@ -948,7 +961,7 @@ function renderParticipantsStep(section) {
       </form>
     </div>
     <div class="surface-inset form-section">
-      <div class="form-section-header"><div><h2>Turnierteilnehmer <span class="muted">(${currentTournamentEntries().length})</span></h2></div></div>
+      <div class="form-section-header"><div><h2>Turnierteilnehmer <span class="muted" id="entriesCount">(${currentTournamentEntries().length})</span></h2></div></div>
       <div id="entriesList">${renderEntryTiles()}</div>
     </div>
     ${renderParticipationFeeSection()}`;
@@ -3232,7 +3245,9 @@ function validateGroupRanking() {
 }
 
 async function loadData() {
+  dataGeneration += 1;
   refreshHeaderStatuses();
+  refreshClientStatus();
   try {
     const previousEntryCount = currentTournamentEntries().length;
     const [tournaments, persons, teams, entries] = await Promise.all([
@@ -3291,6 +3306,63 @@ async function loadData() {
   } catch (error) {
     document.getElementById('tournamentsList').innerHTML = '<div class="loading-state">Turniere konnten nicht geladen werden. Prüfe die Verbindung und aktualisiere die Ansicht.</div>';
     showNotice(`Die Verwaltungsdaten konnten nicht vollständig geladen werden: ${error.message}`, 'error');
+  }
+}
+
+let dataGeneration = 0;
+let participantsRefreshPending = false;
+async function refreshParticipants() {
+  const tournamentId = state.currentTournamentId;
+  if (participantsRefreshPending || !tournamentId || state.activeView !== 3 || state.currentStep !== 4) return;
+  participantsRefreshPending = true;
+  const generation = dataGeneration;
+  try {
+    const [persons, teams, entries] = await Promise.all([
+      apiRequest('/api/persons'), apiRequest('/api/teams'), apiRequest('/api/tournament-entries')
+    ]);
+    if (generation !== dataGeneration || state.currentTournamentId !== tournamentId
+      || state.activeView !== 3 || state.currentStep !== 4) return;
+    if (JSON.stringify([persons.data, teams.data, entries.data])
+      === JSON.stringify([state.persons, state.teams, state.entries])) return;
+    const previousIds = currentTournamentEntries().map((entry) => entry.id).sort();
+    state.persons = persons.data;
+    state.teams = teams.data;
+    state.entries = entries.data;
+    const currentIds = currentTournamentEntries().map((entry) => entry.id).sort();
+    if (previousIds.length !== currentIds.length) resetPhaseDefaults(currentIds.length);
+    if (JSON.stringify(previousIds) !== JSON.stringify(currentIds)) resetDraw();
+    updateTournamentMetrics();
+    const entriesList = document.getElementById('entriesList');
+    const count = document.getElementById('entriesCount');
+    if (entriesList) entriesList.innerHTML = renderEntryTiles();
+    if (count) count.textContent = `(${currentIds.length})`;
+    const choice = document.getElementById('participantChoice');
+    const partner = document.getElementById('joinTeam');
+    if (choice && partner) {
+      const selected = choice.value;
+      const selectedPartner = partner.value;
+      choice.innerHTML = `<option value=""> </option><option value="new">Teilnehmer anlegen</option>${optionsForUnregisteredParticipants()}`;
+      choice.value = selected;
+      if (selected && !choice.value) {
+        choice.dispatchEvent(new Event('change'));
+      } else {
+        partner.innerHTML = `<option value=""> </option>${optionsForTeamPartners(selected)}`;
+        partner.value = selectedPartner;
+        if (selectedPartner && !partner.value) partner.dispatchEvent(new Event('change'));
+      }
+    }
+    const feeCard = document.querySelector('.participation-fee-card');
+    if (feeCard) {
+      const template = document.createElement('template');
+      template.innerHTML = renderParticipationFeeSection();
+      feeCard.replaceWith(template.content.firstElementChild);
+      bindParticipationFeeActions(document.querySelector('.participation-fee-card'));
+    }
+  } catch (error) {
+    console.error('Could not synchronize tournament participants:', error);
+    showNotice('Die Turnierteilnehmer konnten nicht aktualisiert werden.', 'error');
+  } finally {
+    participantsRefreshPending = false;
   }
 }
 
@@ -3467,4 +3539,6 @@ loadData();
 loadGeneralSettings();
 loadTestTools();
 window.setInterval(refreshHeaderStatuses, 15000);
+window.setInterval(refreshClientStatus, 5000);
 window.setInterval(refreshClientConnections, 5000);
+window.setInterval(refreshParticipants, 5000);

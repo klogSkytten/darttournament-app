@@ -130,9 +130,13 @@ test('active client tournament is persistent, unique, and protected during play'
     const bea = (await request('/api/persons', 'POST', { firstName: 'Bea', lastName: 'Test', gender: 'w' })).data;
     const dana = (await request('/api/persons', 'POST', { firstName: 'Dana', lastName: 'Test', gender: 'w' })).data;
     const team = (await request('/api/teams', 'POST', { name: 'Bestehendes Team', personIds: [ada.id, bea.id] })).data;
+    assert.equal((await request('/api/tournament-participants', 'POST', { tournamentId: first.id, personId: dana.id })).status, 201);
     assert.equal((await clientRequest('/api/client/participants', 'POST', { personId: ada.id, tournamentId: second.id })).status, 201);
     let options = (await clientRequest('/api/client/registration-options', 'GET')).data;
-    assert.ok(options.persons.some((person) => person.id === ada.id));
+    assert.equal(options.persons.find((person) => person.id === ada.id).registered, true);
+    assert.equal(options.persons.find((person) => person.id === bea.id).registered, false);
+    assert.equal(options.persons.find((person) => person.id === dana.id).registered, true);
+    assert.deepEqual(options.entries.map((entry) => entry.members[0].first_name).sort(), ['Ada', 'Dana']);
     assert.equal((await clientRequest('/api/client/participants', 'POST', { personId: ada.id })).status, 409);
     assert.equal((await clientRequest('/api/client/participants', 'POST', { personId: bea.id })).status, 201);
     const merged = await clientRequest('/api/client/participants', 'POST', {
@@ -141,9 +145,11 @@ test('active client tournament is persistent, unique, and protected during play'
     assert.equal(merged.status, 201);
     assert.equal(merged.data.team.id, team.id);
     assert.equal(merged.data.team.name, 'Bestehendes Team');
-    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM "${schema}".tournament_entries WHERE tournament_id = $1`, [first.id])).rows[0].n, 1);
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM "${schema}".tournament_entries WHERE tournament_id = $1`, [first.id])).rows[0].n, 2);
     options = (await clientRequest('/api/client/registration-options', 'GET')).data;
     assert.ok(!options.persons.some((person) => person.id === ada.id || person.id === bea.id));
+    assert.equal(options.entries[0].team_name, 'Bestehendes Team');
+    assert.deepEqual(options.entries[0].members.map((person) => person.first_name), ['Ada', 'Bea']);
     const createdTeam = await clientRequest('/api/client/participants', 'POST', {
       newPerson: { firstName: 'Chris', lastName: 'Test', gender: 'm' },
       teamPartnerId: dana.id, teamName: 'Manipuliert',

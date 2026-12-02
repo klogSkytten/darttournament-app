@@ -89,7 +89,9 @@ clientRouter.get('/api/client/registration-options', async (req, res) => {
       return problem(res, 409, 'TOURNAMENT_STARTED', 'Das Turnier wurde bereits gestartet.');
     }
     const people = await client.query(
-      `SELECT p.id, p.first_name, p.last_name, p.nickname
+      `SELECT p.id, p.first_name, p.last_name, p.nickname,
+              EXISTS (SELECT 1 FROM tournament_entries te
+                      WHERE te.tournament_id = $1 AND te.person_id = p.id) AS registered
        FROM persons p
        WHERE NOT EXISTS (
          SELECT 1 FROM tournament_entries te JOIN teams t ON t.id = te.team_id
@@ -98,8 +100,23 @@ clientRouter.get('/api/client/registration-options', async (req, res) => {
        ORDER BY p.last_name, p.first_name, p.id`,
       [tournamentId],
     );
+    const entries = await client.query(
+      `SELECT te.id, te.person_id, team.name AS team_name,
+              COALESCE(json_agg(json_build_object(
+                'first_name', p.first_name, 'last_name', p.last_name,
+                'nickname', p.nickname, 'gender', p.gender
+              ) ORDER BY p.first_name, p.last_name) FILTER (WHERE p.id IS NOT NULL), '[]'::json) AS members
+       FROM tournament_entries te
+       LEFT JOIN teams team ON team.id = te.team_id
+       LEFT JOIN tournament_entry_members tem ON tem.tournament_entry_id = te.id
+       LEFT JOIN persons p ON p.id = tem.person_id
+       WHERE te.tournament_id = $1
+       GROUP BY te.id, team.name
+       ORDER BY te.created_at DESC, te.id`,
+      [tournamentId],
+    );
     await client.query('COMMIT');
-    return res.json({ ok: true, data: { persons: people.rows } });
+    return res.json({ ok: true, data: { persons: people.rows, entries: entries.rows } });
   } catch (error) {
     await rollback(client);
     console.error('Failed to load registration options:', error);
