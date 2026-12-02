@@ -43,6 +43,9 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
         CHECK (dartboard_count >= 0);
 
       ALTER TABLE tournaments
+        ALTER COLUMN dartboard_count SET DEFAULT 1;
+
+      ALTER TABLE tournaments
         ADD COLUMN IF NOT EXISTS draw JSONB
         CHECK (draw IS NULL OR jsonb_typeof(draw) = 'object');
 

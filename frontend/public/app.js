@@ -1970,7 +1970,7 @@ function renderClientsStep(section) {
       <article class="surface-inset client-connections-card">
         <div class="form-section-header"><div><h2>Verbindungen</h2><p class="subtle-copy">Status der registrierten Clients.</p></div></div>
         <div class="client-connections">
-          <div class="client-connection-row client-connection-header"><span>Dartboard</span><span>Client-ID / Status</span><span class="client-connection-action"></span></div>
+          <div class="client-connection-row client-connection-header"><span>Dartboard</span><span>Client-ID</span><span></span><span></span></div>
           <div id="clientConnectionRows">${connectionRows}</div>
         </div>
       </article>
@@ -1981,7 +1981,10 @@ function renderClientConnection(client) {
   const clientId = String(client.clientId);
   return `<div class="client-connection-row">
     <span class="client-board-label">Dartboard ${escapeHtml(String(client.boardNumber))}</span>
-    <span><code class="client-id">${escapeHtml(clientId)}</code><br>${client.online ? 'Online' : 'Offline (reserviert)'}</span>
+    <code class="client-id">${escapeHtml(clientId)}</code>
+    <span class="client-connection-status ${client.online ? 'is-online' : 'is-timeout'}" role="img" aria-label="${client.online ? 'Online' : 'Timeout'}" title="${client.online ? 'Online' : 'Timeout'}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l2-2a5 5 0 0 0-7.07-7.07l-.72.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-2 2a5 5 0 0 0 7.07 7.07l.71-.71" /></svg>
+    </span>
     <button class="icon-button client-disconnect-button" type="button" data-disconnect-client="${escapeHtml(clientId)}" aria-label="Client ${escapeHtml(clientId)} trennen" title="Verbindung trennen">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 5 3-3" /><path d="m2 22 3-3" /><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z" /><path d="M7.5 13.5 10 11" /><path d="M10.5 16.5 13 14" /><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z" /></svg>
     </button>
@@ -3441,7 +3444,7 @@ document.addEventListener('click', (event) => {
     state.currentTournamentDate = null;
     state.currentTournamentStatus = 'draft';
     state.participationFeeEnabled = true;
-    state.configuration.boardCount = '';
+    state.configuration.boardCount = '1';
     state.clientConnections = [];
     state.tournamentMatches = [];
     state.activeTournamentPhase = null;

@@ -50,12 +50,13 @@ async function createApp() {
     }
   };
   const requests = [];
+  const documentHandlers = {};
   const context = vm.createContext({
     document: {
       getElementById: (id) => elements[id] || null,
       querySelector: (selector) => selectors[selector] || null,
       querySelectorAll: () => [],
-      addEventListener() {}
+      addEventListener(event, callback) { (documentHandlers[event] ||= []).push(callback); }
     },
     window: { setInterval() {}, setTimeout() {}, clearTimeout() {} },
     fetch: async (url, options = {}) => {
@@ -73,7 +74,7 @@ async function createApp() {
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
   vm.runInContext(source, context);
   await new Promise((resolve) => setImmediate(resolve));
-  return { context, responses, requests, elements };
+  return { context, responses, requests, elements, documentHandlers };
 }
 
 test('phase defaults follow participant count at qualifier boundaries', async () => {
@@ -169,6 +170,32 @@ test('opening a tournament restores its own board count without carrying over cl
   await vm.runInContext(`openTournament('second')`, context);
   assert.equal(vm.runInContext('state.configuration.boardCount', context), '');
   assert.equal(vm.runInContext('state.clientConnections.length', context), 0);
+});
+
+test('creating a tournament initializes one board instead of reusing the previous count', async () => {
+  const { context, documentHandlers } = await createApp();
+  vm.runInContext(`state.configuration.boardCount = '8'; setActiveView = () => {};`, context);
+  documentHandlers.click[0]({
+    preventDefault() {},
+    target: { closest: (selector) => selector === '[data-new-tournament]' ? {} : null }
+  });
+  assert.equal(vm.runInContext('state.configuration.boardCount', context), '1');
+});
+
+test('client connections show an accessible online or timeout icon beside disconnect', async () => {
+  const { context } = await createApp();
+  for (const [online, status, style] of [[true, 'Online', 'is-online'], [false, 'Timeout', 'is-timeout']]) {
+    const html = vm.runInContext(`renderClientConnection({clientId: 'client-1', boardNumber: 1, online: ${online}})`, context);
+    assert.match(html, new RegExp(`class="client-connection-status ${style}" role="img" aria-label="${status}" title="${status}"`));
+    assert.match(html, /M10 13a5 5 0 0 0 7\.54\.54/);
+    assert.ok(html.indexOf('client-connection-status') < html.indexOf('client-disconnect-button'));
+    assert.doesNotMatch(html, /Offline|<br>/);
+  }
+  context.URL = URL;
+  context.window.location = { origin: 'http://localhost' };
+  const markup = vm.runInContext(`renderClientsStep({ id: 8, title: 'Clients', description: '' })`, context);
+  assert.match(markup, /<span>Client-ID<\/span>/);
+  assert.doesNotMatch(markup, /Client-ID \/ Status/);
 });
 
 test('board count changes are saved and rejected changes restore the last saved value', async () => {

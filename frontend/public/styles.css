@@ -1106,13 +1106,16 @@ body::before {
 .client-qr-copy a { overflow-wrap: anywhere; color: var(--prime); }
 .client-qr-copy span { color: var(--muted); }
 .client-connections { overflow: hidden; border: 1px solid var(--line); border-radius: 9px; background: white; }
-.client-connection-row { display: grid; grid-template-columns: minmax(140px, .7fr) minmax(0, 1.3fr) 40px; align-items: center; gap: 12px; min-height: 48px; padding: 6px 12px; border-top: 1px solid var(--line); }
+.client-connection-row { display: grid; grid-template-columns: minmax(140px, .7fr) minmax(0, 1.3fr) 24px 40px; align-items: center; gap: 12px; min-height: 48px; padding: 6px 12px; border-top: 1px solid var(--line); }
 .client-connection-row:first-child { border-top: 0; }
 #clientConnectionRows .client-connection-row:first-child { border-top: 1px solid var(--line); }
 .client-connection-header { min-height: 36px; background: var(--surface-soft); color: var(--muted); font-size: 9px; font-weight: 700; }
 .client-board-label { font-size: 11px; font-weight: 650; }
-.client-id { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; }
-.client-connection-action { width: 40px; }
+.client-id { display: block; min-width: 0; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.client-connection-status { display: grid; place-items: center; }
+.client-connection-status.is-online { color: var(--success); }
+.client-connection-status.is-timeout { color: var(--warning); }
+.client-connection-status svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .client-disconnect-button { justify-self: end; color: var(--error); }
 .client-disconnect-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .client-connections-empty { padding: 18px 12px; color: var(--muted); font-size: 11px; text-align: center; }
@@ -1293,7 +1296,7 @@ body::before {
   .client-qr-code { width: 90px; height: 90px; flex-basis: 90px; }
   .client-qr-copy { font-size: 8px; }
   .client-qr-copy strong { font-size: 10px; }
-  .client-connection-row { grid-template-columns: minmax(90px, .7fr) minmax(0, 1.3fr) 34px; gap: 7px; min-height: 40px; padding: 5px 8px; }
+  .client-connection-row { grid-template-columns: minmax(90px, .7fr) minmax(0, 1.3fr) 20px 34px; gap: 7px; min-height: 40px; padding: 5px 8px; }
   .client-connection-header { min-height: 30px; }
   .client-connections-empty { padding: 13px 8px; font-size: 9px; }
   .summary-strip { gap: 5px; }

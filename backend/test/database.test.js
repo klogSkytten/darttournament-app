@@ -284,7 +284,7 @@ test('database bootstrap is repeatable and enforces core relationships', {
     const persistedSettings = await testPool.query('SELECT settings FROM general_settings WHERE id = 1');
     assert.deepEqual(persistedSettings.rows[0].settings, { custom: true });
     await testPool.query(
-      'UPDATE tournaments SET participation_fee_enabled = false WHERE id = $1',
+      'UPDATE tournaments SET participation_fee_enabled = false, dartboard_count = 0 WHERE id = $1',
       [tournamentId],
     );
     await testPool.query(
@@ -303,9 +303,10 @@ test('database bootstrap is repeatable and enforces core relationships', {
       client_active: true,
     }]);
     const newTournament = await testPool.query(
-      `INSERT INTO tournaments (name) VALUES ('Default fee setting test') RETURNING participation_fee_enabled`,
+      `INSERT INTO tournaments (name) VALUES ('Default fee setting test') RETURNING participation_fee_enabled, dartboard_count`,
     );
     assert.equal(newTournament.rows[0].participation_fee_enabled, true);
+    assert.equal(newTournament.rows[0].dartboard_count, 1);
     const persistedFee = await testPool.query(
       'SELECT participation_fee_paid FROM tournament_entry_members WHERE tournament_entry_id = $1 AND person_id = $2',
       [entryId, membership.rows[0].person_id],
@@ -363,6 +364,10 @@ test('database bootstrap is repeatable and enforces core relationships', {
     assert.deepEqual(upgradedTournament.rows, [
       { name: 'Existing tournament', dartboard_count: 0, participation_fee_enabled: false },
     ]);
+    const newUpgradedTournament = await upgradePool.query(
+      `INSERT INTO tournaments (name) VALUES ('New tournament') RETURNING dartboard_count`,
+    );
+    assert.equal(newUpgradedTournament.rows[0].dartboard_count, 1);
     const migratedSettings = await upgradePool.query('SELECT settings FROM general_settings WHERE id = 1');
     assert.equal(migratedSettings.rows[0].settings.rules.luckyLosers.legsToWin, 3);
     assert.equal(migratedSettings.rows[0].settings.rules.endRound.legsToWin, 3);

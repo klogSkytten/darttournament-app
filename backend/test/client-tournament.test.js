@@ -62,6 +62,8 @@ test('active client tournament is persistent, unique, and protected during play'
     assert.equal((await request('/api/client/session', 'POST', {})).data, null);
     const first = (await request('/api/tournaments', 'POST', { name: 'First' })).data;
     const second = (await request('/api/tournaments', 'POST', { name: 'Second' })).data;
+    assert.equal(first.dartboard_count, 1);
+    assert.equal(second.dartboard_count, 1);
     const activationPath = (id) => `/api/tournaments/${id}/client-activation`;
     const results = await Promise.all([
       request(activationPath(first.id), 'PUT'),
@@ -76,7 +78,19 @@ test('active client tournament is persistent, unique, and protected during play'
 
     const boardPath = `/api/tournaments/${first.id}/boards`;
     assert.equal((await request(boardPath, 'PUT', { count: 0 })).status, 422);
+    const initialClient = await request('/api/client/session', 'POST', {});
+    assert.equal(initialClient.status, 201);
+    assert.equal(initialClient.data.boardNumber, 1);
+    const reservationSeconds = async (board) => (await admin.query(
+      `SELECT extract(epoch FROM reservation_expires_at - last_heartbeat_at)::int AS seconds
+       FROM "${schema}".tournament_board_clients
+       WHERE tournament_id = $1 AND board_number = $2 AND revoked_at IS NULL`,
+      [first.id, board],
+    )).rows[0].seconds;
+    assert.equal(await reservationSeconds(1), 900);
     assert.equal((await request('/api/client/session', 'POST', {})).code, 'NO_BOARD_AVAILABLE');
+    const initialConnections = (await request(`/api/tournaments/${first.id}/clients`, 'GET')).data;
+    assert.equal((await request(`/api/tournaments/${first.id}/clients/${initialConnections[0].clientId}`, 'DELETE')).status, 200);
     assert.equal((await request(boardPath, 'PUT', { count: 2 })).status, 200);
     assert.equal((await request(`/api/tournaments/${first.id}`, 'GET')).data.dartboard_count, 2);
     const session = async (cookie, body = {}, extraHeaders = {}) => {
@@ -207,13 +221,24 @@ test('active client tournament is persistent, unique, and protected during play'
     await admin.query(`UPDATE "${schema}".tournaments SET status = 'draft' WHERE id = $1`, [first.id]);
 
     await admin.query(
-      `UPDATE "${schema}".tournament_board_clients SET last_heartbeat_at = now() - interval '61 seconds'
+      `UPDATE "${schema}".tournament_board_clients SET last_heartbeat_at = now() - interval '5 minutes 1 second'
        WHERE board_number = $1 AND tournament_id = $2`,
       [firstBoard, first.id],
     );
     let clients = (await request(`/api/tournaments/${first.id}/clients`, 'GET')).data;
     assert.equal(clients.find((row) => row.boardNumber === firstBoard).online, false);
+    await admin.query(
+      `UPDATE "${schema}".tournament_board_clients
+       SET last_heartbeat_at = now() - interval '10 minutes',
+           reservation_expires_at = reservation_expires_at - interval '10 minutes'
+       WHERE board_number = $1 AND tournament_id = $2`,
+      [firstBoard, first.id],
+    );
+    clients = (await request(`/api/tournaments/${first.id}/clients`, 'GET')).data;
+    assert.equal(clients.find((row) => row.boardNumber === firstBoard).online, false);
+    assert.equal((await session()).body.code, 'NO_BOARD_AVAILABLE');
     assert.equal((await session(firstCookie)).body.data.boardNumber, firstBoard);
+    assert.equal(await reservationSeconds(firstBoard), 900);
     clients = (await request(`/api/tournaments/${first.id}/clients`, 'GET')).data;
     assert.equal(clients.find((row) => row.boardNumber === firstBoard).online, true);
     const firstId = clients.find((row) => row.boardNumber === firstBoard).clientId;

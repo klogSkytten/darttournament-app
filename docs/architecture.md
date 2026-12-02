@@ -18,13 +18,13 @@ The backend alone has access to PostgreSQL.
 
 The admin configures the board count per tournament under Clients. A count
 cannot be reduced past an occupied or reserved board; disconnect that client
-first. New tournaments have no boards until the count is saved.
+first. New tournaments start with one board; existing board counts are preserved.
 
 Clients register automatically against the active tournament. The backend
 stores a hash of the 24-hour HttpOnly token and assigns the lowest available
 board transactionally. A heartbeat every 15 seconds keeps the assignment
-reserved for five minutes; after 60 seconds without a heartbeat the admin
-view shows it as offline. Disconnecting a client immediately revokes its
+reserved for fifteen minutes; after five minutes without a heartbeat the admin
+view shows it as in timeout. Disconnecting a client immediately revokes its
 token and releases its board. A client that loses its assignment can request
 a new one explicitly.
 
