@@ -27,3 +27,9 @@ reserved for five minutes; after 60 seconds without a heartbeat the admin
 view shows it as offline. Disconnecting a client immediately revokes its
 token and releases its board. A client that loses its assignment can request
 a new one explicitly.
+
+An assigned client can register individual players or form teams until the
+tournament starts. The backend checks the assignment and tournament status
+within the registration transaction. Existing individual entries can be
+merged into a team; only the admin interface can change team names. A
+tournament is limited to 256 entries, enforced under the tournament lock.

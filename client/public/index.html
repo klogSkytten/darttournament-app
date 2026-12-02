@@ -16,6 +16,31 @@
       <p id="message"></p>
       <button id="retry" type="button" hidden>Erneut verbinden</button>
     </section>
+    <section id="registration" hidden>
+      <h2>Teilnehmer anmelden</h2>
+      <form id="registrationForm">
+        <label for="participantChoice">Teilnehmer auswählen</label>
+        <select id="participantChoice" required>
+          <option value="">Bitte auswählen</option>
+          <option value="new">Teilnehmer anlegen</option>
+        </select>
+        <div id="newPersonFields" hidden>
+          <label for="firstName">Vorname</label>
+          <input id="firstName" autocomplete="given-name">
+          <label for="lastName">Nachname</label>
+          <input id="lastName" autocomplete="family-name">
+          <label for="nickname">Spitzname (optional)</label>
+          <input id="nickname">
+          <label for="gender">Geschlecht</label>
+          <select id="gender"><option value="m">Männlich</option><option value="w">Weiblich</option></select>
+        </div>
+        <label for="joinTeam">Team bilden (optional)</label>
+        <select id="joinTeam"><option value="">Kein Team</option></select>
+        <p>Teamnamen werden automatisch vergeben und können nur von der Turnierleitung geändert werden.</p>
+        <button id="registerParticipant" type="submit">zum Turnier hinzufügen</button>
+      </form>
+      <p id="registrationStatus" role="status" aria-live="polite"></p>
+    </section>
   </main>
 </body>
 </html>

@@ -10,7 +10,7 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const cookieName = 'dart_client';
 const tokenPattern = /^[a-f0-9]{64}$/;
 
-function problem(res: Response, status: number, code: string, detail: string) {
+export function problem(res: Response, status: number, code: string, detail: string) {
   return res.status(status).type('application/problem+json').json({
     type: 'about:blank', title: detail, status, detail, code, message: detail,
   });
@@ -25,6 +25,24 @@ function tokenFromCookie(req: Request): string | null {
 
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
+}
+
+export async function lockClientTournament(client: PoolClient, req: Request): Promise<string | null> {
+  const token = tokenFromCookie(req);
+  if (!token) return null;
+  await client.query('SELECT pg_advisory_xact_lock(827364827365)');
+  const tournament = await client.query(
+    `SELECT id FROM tournaments WHERE client_active AND status IN ('draft', 'open', 'running') FOR UPDATE`,
+  );
+  if (!tournament.rowCount) return null;
+  const assignment = await client.query(
+    `SELECT id FROM tournament_board_clients
+     WHERE tournament_id = $1 AND client_secret_hash = $2 AND revoked_at IS NULL
+       AND board_number IS NOT NULL AND reservation_expires_at > clock_timestamp() AND token_expires_at > clock_timestamp()
+     FOR UPDATE`,
+    [tournament.rows[0].id, hashToken(token)],
+  );
+  return assignment.rowCount ? tournament.rows[0].id : null;
 }
 
 function setToken(res: Response, req: Request, token: string) {
@@ -49,6 +67,47 @@ async function releaseExpired(client: PoolClient, tournamentId: string) {
     [tournamentId],
   );
 }
+
+clientRouter.get('/api/client/registration-options', async (req, res) => {
+  let client: PoolClient;
+  try {
+    client = await database.connect();
+  } catch (error) {
+    console.error('Failed to connect while loading registration options:', error);
+    return problem(res, 500, 'INTERNAL_ERROR', 'Die Auswahl konnte nicht geladen werden.');
+  }
+  try {
+    await client.query('BEGIN');
+    const tournamentId = await lockClientTournament(client, req);
+    if (!tournamentId) {
+      await client.query('ROLLBACK');
+      return problem(res, 401, 'CLIENT_UNAUTHORIZED', 'Die Client-Zuordnung ist nicht mehr gültig.');
+    }
+    const tournament = await client.query('SELECT status FROM tournaments WHERE id = $1', [tournamentId]);
+    if (!['draft', 'open'].includes(tournament.rows[0].status)) {
+      await client.query('ROLLBACK');
+      return problem(res, 409, 'TOURNAMENT_STARTED', 'Das Turnier wurde bereits gestartet.');
+    }
+    const people = await client.query(
+      `SELECT p.id, p.first_name, p.last_name, p.nickname
+       FROM persons p
+       WHERE NOT EXISTS (
+         SELECT 1 FROM tournament_entries te JOIN teams t ON t.id = te.team_id
+         WHERE te.tournament_id = $1 AND p.id IN (t.member_low_person_id, t.member_high_person_id)
+       )
+       ORDER BY p.last_name, p.first_name, p.id`,
+      [tournamentId],
+    );
+    await client.query('COMMIT');
+    return res.json({ ok: true, data: { persons: people.rows } });
+  } catch (error) {
+    await rollback(client);
+    console.error('Failed to load registration options:', error);
+    return problem(res, 500, 'INTERNAL_ERROR', 'Die Auswahl konnte nicht geladen werden.');
+  } finally {
+    client.release();
+  }
+});
 
 clientRouter.put('/api/tournaments/:id/boards', async (req, res) => {
   const count = req.body?.count;

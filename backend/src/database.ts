@@ -171,6 +171,12 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
             USING ERRCODE = '55000';
         END IF;
 
+        IF (TG_OP = 'INSERT' OR (TG_OP = 'UPDATE' AND OLD.tournament_id <> NEW.tournament_id))
+          AND (SELECT count(*) FROM tournament_entries WHERE tournament_id = affected_tournament_id) >= 256 THEN
+          RAISE EXCEPTION 'Tournament participant limit reached'
+            USING ERRCODE = '55000';
+        END IF;
+
         IF TG_OP = 'UPDATE' AND OLD.tournament_id <> NEW.tournament_id THEN
           SELECT status INTO tournament_status
           FROM tournaments

@@ -21,3 +21,33 @@ section {
   border-radius: 0.75rem;
   background: #1e293b;
 }
+
+section + section {
+  margin-top: 1rem;
+}
+
+form {
+  display: grid;
+  gap: 0.6rem;
+}
+
+#newPersonFields:not([hidden]) {
+  display: grid;
+  gap: 0.6rem;
+}
+
+input, select, button {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.55rem;
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: wait;
+}

@@ -114,6 +114,92 @@ test('active client tournament is persistent, unique, and protected during play'
     assert.equal((await session(firstCookie)).body.data.boardNumber, firstBoard);
     assert.equal((await request(boardPath, 'PUT', { count: 1 })).code, 'BOARD_IN_USE');
 
+    const clientRequest = async (path, method, body, cookie = firstCookie) => {
+      const response = await fetch(`${base}${path}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      return { status: response.status, ...(await response.json()) };
+    };
+    assert.equal((await clientRequest('/api/client/registration-options', 'GET', null, '')).status, 401);
+    assert.equal((await clientRequest('/api/client/participants', 'POST', {
+      newPerson: { firstName: 'No', lastName: 'Token', gender: 'm' },
+    }, '')).status, 401);
+    const ada = (await request('/api/persons', 'POST', { firstName: 'Ada', lastName: 'Test', gender: 'w' })).data;
+    const bea = (await request('/api/persons', 'POST', { firstName: 'Bea', lastName: 'Test', gender: 'w' })).data;
+    const dana = (await request('/api/persons', 'POST', { firstName: 'Dana', lastName: 'Test', gender: 'w' })).data;
+    const team = (await request('/api/teams', 'POST', { name: 'Bestehendes Team', personIds: [ada.id, bea.id] })).data;
+    assert.equal((await clientRequest('/api/client/participants', 'POST', { personId: ada.id, tournamentId: second.id })).status, 201);
+    let options = (await clientRequest('/api/client/registration-options', 'GET')).data;
+    assert.ok(options.persons.some((person) => person.id === ada.id));
+    assert.equal((await clientRequest('/api/client/participants', 'POST', { personId: ada.id })).status, 409);
+    assert.equal((await clientRequest('/api/client/participants', 'POST', { personId: bea.id })).status, 201);
+    const merged = await clientRequest('/api/client/participants', 'POST', {
+      personId: bea.id, teamPartnerId: ada.id, teamName: 'Unerlaubte Umbenennung',
+    });
+    assert.equal(merged.status, 201);
+    assert.equal(merged.data.team.id, team.id);
+    assert.equal(merged.data.team.name, 'Bestehendes Team');
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM "${schema}".tournament_entries WHERE tournament_id = $1`, [first.id])).rows[0].n, 1);
+    options = (await clientRequest('/api/client/registration-options', 'GET')).data;
+    assert.ok(!options.persons.some((person) => person.id === ada.id || person.id === bea.id));
+    const createdTeam = await clientRequest('/api/client/participants', 'POST', {
+      newPerson: { firstName: 'Chris', lastName: 'Test', gender: 'm' },
+      teamPartnerId: dana.id, teamName: 'Manipuliert',
+    });
+    assert.equal(createdTeam.data.team.name, 'Chris | Dana');
+    assert.equal((await clientRequest('/api/client/participants', 'POST', {
+      newPerson: { firstName: '', lastName: 'Test', gender: 'm' },
+    })).status, 400);
+
+    const seedConnection = await admin.connect();
+    try {
+      await seedConnection.query('BEGIN');
+      await seedConnection.query(`SET LOCAL search_path TO "${schema}", public`);
+      await seedConnection.query(
+        `WITH people AS (
+           INSERT INTO persons (first_name, last_name, gender)
+           SELECT 'Seed' || i, 'Test', 'm' FROM generate_series(1, 253) AS i RETURNING id
+         )
+         INSERT INTO tournament_entries (tournament_id, person_id)
+         SELECT $1, id FROM people`,
+        [first.id],
+      );
+      await seedConnection.query('COMMIT');
+    } finally {
+      seedConnection.release();
+    }
+    const boundary = await Promise.all(['One', 'Two'].map((name) =>
+      clientRequest('/api/client/participants', 'POST', {
+        newPerson: { firstName: name, lastName: 'Boundary', gender: 'm' },
+      }),
+    ));
+    assert.deepEqual(boundary.map((result) => result.status).sort(), [201, 409]);
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM "${schema}".tournament_entries WHERE tournament_id = $1`, [first.id])).rows[0].n, 256);
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM "${schema}".persons WHERE last_name = 'Boundary'`)).rows[0].n, 1);
+    const spare = (await request('/api/persons', 'POST', { firstName: 'Extra', lastName: 'Test', gender: 'm' })).data;
+    assert.equal((await request('/api/tournament-entries', 'POST', { tournamentId: first.id, personId: spare.id })).status, 409);
+    const seed = (await admin.query(`SELECT id FROM "${schema}".persons WHERE first_name = 'Seed1'`)).rows[0].id;
+    assert.equal((await clientRequest('/api/client/participants', 'POST', { personId: spare.id, teamPartnerId: seed })).status, 201);
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM "${schema}".tournament_entries WHERE tournament_id = $1`, [first.id])).rows[0].n, 256);
+
+    const startLock = await admin.connect();
+    try {
+      await startLock.query('BEGIN');
+      await startLock.query(`UPDATE "${schema}".tournaments SET status = 'running' WHERE id = $1`, [first.id]);
+      const pending = clientRequest('/api/client/participants', 'POST', {
+        newPerson: { firstName: 'Too late', lastName: 'Test', gender: 'm' },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await startLock.query('COMMIT');
+      assert.equal((await pending).code, 'TOURNAMENT_STARTED');
+      assert.equal((await clientRequest('/api/client/registration-options', 'GET')).code, 'TOURNAMENT_STARTED');
+    } finally {
+      startLock.release();
+    }
+    await admin.query(`UPDATE "${schema}".tournaments SET status = 'draft' WHERE id = $1`, [first.id]);
+
     await admin.query(
       `UPDATE "${schema}".tournament_board_clients SET last_heartbeat_at = now() - interval '61 seconds'
        WHERE board_number = $1 AND tournament_id = $2`,
@@ -127,6 +213,7 @@ test('active client tournament is persistent, unique, and protected during play'
     const firstId = clients.find((row) => row.boardNumber === firstBoard).clientId;
     assert.equal((await request(`/api/tournaments/${first.id}/clients/${firstId}`, 'DELETE')).status, 200);
     assert.equal((await session(firstCookie)).body.code, 'BOARD_ASSIGNMENT_LOST');
+    assert.equal((await clientRequest('/api/client/registration-options', 'GET')).status, 401);
     const replacement = await session(null, {}, { 'X-Forwarded-Proto': 'https' });
     assert.equal(replacement.body.data.boardNumber, firstBoard);
     assert.match(replacement.cookie, /Secure/);

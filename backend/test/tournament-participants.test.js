@@ -255,7 +255,7 @@ test('renaming a reused team preserves its identity and rolls back name conflict
         personId: person.id,
       });
     }
-    entries = await (await fetch('/api/tournament-entries')).json();
+    entries = await (await fetch(`${base}/api/tournament-entries`)).json();
     const runningEntryIds = entries.data
       .filter((entry) => entry.tournament_id === runningTournament.id)
       .map((entry) => entry.id);
@@ -307,7 +307,7 @@ test('renaming a reused team preserves its identity and rolls back name conflict
     assert.equal(started.data.status, 'running');
     assert.equal(started.data.activePhase.status, 'in_progress');
 
-    const savedMatches = await (await fetch(`/api/tournaments/${runningTournament.id}/matches`)).json();
+    const savedMatches = await (await fetch(`${base}/api/tournaments/${runningTournament.id}/matches`)).json();
     assert.equal(savedMatches.data.activePhase.name, 'Gruppenphase');
     assert.equal(savedMatches.data.matches.length, 6);
     const firstMatch = savedMatches.data.matches[0];
@@ -322,7 +322,7 @@ test('renaming a reused team preserves its identity and rolls back name conflict
     const editedResult = await put(resultPath, { results: resultFor(2, 3) });
     assert.equal(editedResult.data.winnerEntryId, firstMatch.participants[1].tournamentEntryId);
 
-    const matchesAfterEdit = await (await fetch(`/api/tournaments/${runningTournament.id}/matches`)).json();
+    const matchesAfterEdit = await (await fetch(`${base}/api/tournaments/${runningTournament.id}/matches`)).json();
     const editedMatch = matchesAfterEdit.data.matches.find((match) => match.id === firstMatch.id);
     assert.equal(editedMatch.participants[0].legsWon, 2);
     assert.equal(editedMatch.participants[1].legsWon, 3);

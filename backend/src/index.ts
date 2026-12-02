@@ -1,9 +1,10 @@
 import express from 'express';
+import type { Request, Response } from 'express';
 import type { PoolClient } from 'pg';
 import { config } from './config.js';
 import { bootstrapDatabase, cleanupLocalData, database, resetDatabase } from './database.js';
 import { parseGeneralSettings } from './settings.js';
-import { clientRouter } from './clients.js';
+import { clientRouter, lockClientTournament, problem } from './clients.js';
 
 const app = express();
 
@@ -1408,31 +1409,52 @@ app.put('/api/persons/:id', async (req, res) => {
   }
 });
 
-app.post('/api/tournament-participants', async (req, res) => {
-  const { tournamentId, personId, newPerson, teamPartnerId, teamName } = req.body ?? {};
+async function registerTournamentParticipant(req: Request, res: Response) {
+  const isClient = req.path === '/api/client/participants';
+  let { tournamentId } = req.body ?? {};
+  const { personId, newPerson, teamPartnerId } = req.body ?? {};
+  let { teamName } = req.body ?? {};
   const isNewPerson = newPerson !== undefined;
+  const fail = (status: number, message: string) => {
+    if (!isClient) return res.status(status).json({ ok: false, message });
+    const translations: Record<string, string> = {
+      'Tournament ID and exactly one existing or new person are required': 'Bitte eine Person auswählen oder neu anlegen.',
+      'Team partner ID must be a string': 'Der Teampartner ist ungültig.',
+      'A team name must not be empty': 'Der Teamname darf nicht leer sein.',
+      'A new person requires first name, last name, and a valid gender': 'Bitte Vorname, Nachname und Geschlecht angeben.',
+      'Tournament not found': 'Turnier nicht gefunden.',
+      'Person not found': 'Die ausgewählte Person wurde nicht gefunden.',
+      'A team cannot contain the same person twice': 'Eine Person kann nicht zweimal im selben Team sein.',
+      'Team partner not found': 'Der Teampartner wurde nicht gefunden.',
+      'A team name is required for a new team': 'Für ein neues Team ist ein Name erforderlich.',
+      'Team name is already in use': 'Der Teamname ist bereits vergeben.',
+      'A team member is already registered as part of another team': 'Ein Teammitglied ist bereits in einem anderen Team angemeldet.',
+      'Person is already registered in this tournament': 'Die Person ist bereits für dieses Turnier angemeldet.',
+      'Person is already registered as a team member': 'Die Person ist bereits in einem Team angemeldet.',
+      'Tournament participant limit reached': 'Das Turnier hat bereits 256 Einträge.',
+      'Tournament participants are locked after start': 'Das Turnier wurde bereits gestartet.',
+      'Client assignment is invalid': 'Die Client-Zuordnung ist nicht mehr gültig.',
+      'Could not register tournament participant': 'Die Anmeldung konnte nicht gespeichert werden.',
+    };
+    const code = status === 401 ? 'CLIENT_UNAUTHORIZED'
+      : message === 'Tournament participants are locked after start' ? 'TOURNAMENT_STARTED'
+        : status === 409 ? 'REGISTRATION_CONFLICT'
+      : status >= 500 ? 'INTERNAL_ERROR' : 'VALIDATION_ERROR';
+    return problem(res, status, code, translations[message] || 'Die Anmeldung konnte nicht gespeichert werden.');
+  };
 
-  if (typeof tournamentId !== 'string' || tournamentId.trim() === ''
-    || (personId !== undefined && typeof personId !== 'string')
+  if ((!isClient && (typeof tournamentId !== 'string' || tournamentId.trim() === ''))
+    || (personId !== undefined && (typeof personId !== 'string' || !uuidPattern.test(personId)))
     || (isNewPerson === Boolean(personId))) {
-    return res.status(400).json({
-      ok: false,
-      message: 'Tournament ID and exactly one existing or new person are required',
-    });
+    return fail(400, 'Tournament ID and exactly one existing or new person are required');
   }
 
-  if (teamPartnerId !== undefined && typeof teamPartnerId !== 'string') {
-    return res.status(400).json({
-      ok: false,
-      message: 'Team partner ID must be a string',
-    });
+  if (teamPartnerId !== undefined && (typeof teamPartnerId !== 'string' || !uuidPattern.test(teamPartnerId))) {
+    return fail(400, 'Team partner ID must be a string');
   }
 
-  if (teamPartnerId && teamName !== undefined && (typeof teamName !== 'string' || teamName.trim() === '')) {
-    return res.status(400).json({
-      ok: false,
-      message: 'A team name must not be empty',
-    });
+  if (!isClient && teamPartnerId && teamName !== undefined && (typeof teamName !== 'string' || teamName.trim() === '')) {
+    return fail(400, 'A team name must not be empty');
   }
 
   if (isNewPerson && (
@@ -1441,10 +1463,7 @@ app.post('/api/tournament-participants', async (req, res) => {
     || typeof newPerson.lastName !== 'string' || newPerson.lastName.trim() === ''
     || (newPerson.gender !== 'm' && newPerson.gender !== 'w')
   )) {
-    return res.status(400).json({
-      ok: false,
-      message: 'A new person requires first name, last name, and a valid gender',
-    });
+    return fail(400, 'A new person requires first name, last name, and a valid gender');
   }
 
   let client: PoolClient;
@@ -1452,21 +1471,29 @@ app.post('/api/tournament-participants', async (req, res) => {
     client = await database.connect();
   } catch (error) {
     console.error('Failed to connect while registering tournament participant:', error);
-    return res.status(500).json({
-      ok: false,
-      message: 'Could not register tournament participant',
-    });
+    return fail(500, 'Could not register tournament participant');
   }
 
   try {
     await client.query('BEGIN');
+    if (isClient) {
+      tournamentId = await lockClientTournament(client, req);
+      if (!tournamentId) {
+        await client.query('ROLLBACK');
+        return fail(401, 'Client assignment is invalid');
+      }
+    }
     const tournament = await client.query(
-      'SELECT id FROM tournaments WHERE id = $1 FOR UPDATE',
+      'SELECT id, status FROM tournaments WHERE id = $1 FOR UPDATE',
       [tournamentId],
     );
     if (tournament.rows.length === 0) {
       await client.query('ROLLBACK');
-      return res.status(404).json({ ok: false, message: 'Tournament not found' });
+      return fail(404, 'Tournament not found');
+    }
+    if (isClient && !['draft', 'open'].includes(tournament.rows[0].status)) {
+      await client.query('ROLLBACK');
+      return fail(409, 'Tournament participants are locked after start');
     }
 
     let participantId = personId;
@@ -1489,20 +1516,20 @@ app.post('/api/tournament-participants', async (req, res) => {
       const person = await client.query('SELECT id FROM persons WHERE id = $1', [personId]);
       if (person.rows.length === 0) {
         await client.query('ROLLBACK');
-        return res.status(404).json({ ok: false, message: 'Person not found' });
+        return fail(404, 'Person not found');
       }
     }
 
     if (teamPartnerId) {
       if (teamPartnerId === participantId) {
         await client.query('ROLLBACK');
-        return res.status(400).json({ ok: false, message: 'A team cannot contain the same person twice' });
+        return fail(400, 'A team cannot contain the same person twice');
       }
 
       const partner = await client.query('SELECT id FROM persons WHERE id = $1', [teamPartnerId]);
       if (partner.rows.length === 0) {
         await client.query('ROLLBACK');
-        return res.status(404).json({ ok: false, message: 'Team partner not found' });
+        return fail(404, 'Team partner not found');
       }
 
       const memberIds = [participantId, teamPartnerId].sort();
@@ -1517,10 +1544,19 @@ app.post('/api/tournament-participants', async (req, res) => {
       );
 
       let team = matchingTeam.rows[0];
+      if (isClient && !team) {
+        const names = await client.query(
+          `SELECT id, first_name, nickname FROM persons WHERE id = ANY($1::uuid[])`,
+          [[participantId, teamPartnerId]],
+        );
+        const byId = new Map(names.rows.map((person) => [person.id, person]));
+        teamName = [participantId, teamPartnerId]
+          .map((id) => byId.get(id).nickname || byId.get(id).first_name).join(' | ');
+      }
       if (!team) {
         if (typeof teamName !== 'string' || teamName.trim() === '') {
           await client.query('ROLLBACK');
-          return res.status(400).json({ ok: false, message: 'A team name is required for a new team' });
+          return fail(400, 'A team name is required for a new team');
         }
 
         const baseName = teamName.trim();
@@ -1545,14 +1581,14 @@ app.post('/api/tournament-participants', async (req, res) => {
           [resolvedName, memberIds[0], memberIds[1]],
         );
         team = createdTeam.rows[0];
-      } else if (typeof teamName === 'string' && teamName.trim() !== team.name) {
+      } else if (!isClient && typeof teamName === 'string' && teamName.trim() !== team.name) {
         const duplicateName = await client.query(
           'SELECT id FROM teams WHERE id <> $1 AND lower(btrim(name)) = lower(btrim($2))',
           [team.id, teamName.trim()],
         );
         if (duplicateName.rows.length > 0) {
           await client.query('ROLLBACK');
-          return res.status(409).json({ ok: false, message: 'Team name is already in use' });
+          return fail(409, 'Team name is already in use');
         }
         const updatedTeam = await client.query(
           'UPDATE teams SET name = $1, updated_at = now() WHERE id = $2 RETURNING id, name',
@@ -1577,10 +1613,7 @@ app.post('/api/tournament-participants', async (req, res) => {
       );
       if (existingEntries.rows.some((entry) => entry.team_id && entry.team_id !== team.id)) {
         await client.query('ROLLBACK');
-        return res.status(409).json({
-          ok: false,
-          message: 'A team member is already registered as part of another team',
-        });
+        return fail(409, 'A team member is already registered as part of another team');
       }
 
       const existingTeamEntry = existingEntries.rows.find((entry) => entry.team_id === team.id);
@@ -1636,7 +1669,7 @@ app.post('/api/tournament-participants', async (req, res) => {
     );
     if (existingEntry.rows.length > 0) {
       await client.query('ROLLBACK');
-      return res.status(409).json({ ok: false, message: 'Person is already registered in this tournament' });
+      return fail(409, 'Person is already registered in this tournament');
     }
 
     const personTeamEntry = await client.query(
@@ -1651,7 +1684,7 @@ app.post('/api/tournament-participants', async (req, res) => {
     );
     if (personTeamEntry.rows.length > 0) {
       await client.query('ROLLBACK');
-      return res.status(409).json({ ok: false, message: 'Person is already registered as a team member' });
+      return fail(409, 'Person is already registered as a team member');
     }
 
     const createdEntry = await client.query(
@@ -1675,15 +1708,15 @@ app.post('/api/tournament-participants', async (req, res) => {
     }
     console.error('Failed to register tournament participant:', error);
     const message = error instanceof Error ? error.message : 'Could not register tournament participant';
-    const statusCode = /already|registered|conflict|duplicate|locked|started/i.test(message) ? 409 : 500;
-    return res.status(statusCode).json({
-      ok: false,
-      message: statusCode === 409 ? message : 'Could not register tournament participant',
-    });
+    const statusCode = /already|registered|conflict|duplicate|locked|started|limit/i.test(message) ? 409 : 500;
+    return fail(statusCode, statusCode === 409 ? message : 'Could not register tournament participant');
   } finally {
     client.release();
   }
-});
+}
+
+app.post('/api/tournament-participants', registerTournamentParticipant);
+app.post('/api/client/participants', registerTournamentParticipant);
 
 app.get('/api/teams', async (_req, res) => {
   try {
@@ -1984,7 +2017,7 @@ app.post('/api/tournament-entries', async (req, res) => {
 
     const message = error instanceof Error ? error.message : 'Could not create tournament entry';
 
-    if (/already|registered|enrolled|conflict|locked|started/i.test(message)) {
+    if (/already|registered|enrolled|conflict|locked|started|limit/i.test(message)) {
       return res.status(409).json({
         ok: false,
         message,
