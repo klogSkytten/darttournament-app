@@ -172,16 +172,21 @@ function renderMatches(matches) {
     const participants = match.participants || [];
     const first = participants.find((participant) => participant.slot === 1);
     const second = participants.find((participant) => participant.slot === 2);
-    const score = (participant) => participant
-      ? { sets: participant.setsWon || 0, legs: participant.legsWon || 0 }
-      : { sets: 0, legs: 0 };
+    const showSets = match.rules?.setsToWin > 1;
+    const scoreType = showSets ? 'Sets' : 'Legs';
+    const score = (participant) => showSets
+      ? participant?.setsWon || 0
+      : participant?.legsWon || 0;
+    const firstName = first?.name || 'Teilnehmer 1';
+    const secondName = second?.name || 'Teilnehmer 2';
     const firstScore = score(first);
     const secondScore = score(second);
-    const scoreText = `S ${firstScore.sets} : ${secondScore.sets} · L ${firstScore.legs} : ${secondScore.legs}`;
-    return `<button type="button" class="match-card${match.status === 'in_progress' ? ' is-running' : ''}" data-match-id="${escapeHtml(match.id)}" aria-label="Spiel öffnen: ${escapeHtml(first?.name || 'Teilnehmer 1')} gegen ${escapeHtml(second?.name || 'Teilnehmer 2')}">
-      <strong>${escapeHtml(first?.name || 'Teilnehmer 1')}</strong>
-      <span class="match-card-center"><span>vs.</span><span class="match-card-score">${scoreText}</span></span>
-      <strong>${escapeHtml(second?.name || 'Teilnehmer 2')}</strong>
+    return `<button type="button" class="match-card${match.status === 'in_progress' ? ' is-running' : ''}" data-match-id="${escapeHtml(match.id)}" aria-label="Spiel öffnen: ${escapeHtml(firstName)} ${scoreType} ${firstScore} gegen ${escapeHtml(secondName)} ${scoreType} ${secondScore}">
+      <strong>${escapeHtml(firstName)}</strong>
+      <span class="match-card-score">${firstScore}</span>
+      <span class="match-card-center">vs.</span>
+      <span class="match-card-score">${secondScore}</span>
+      <strong>${escapeHtml(secondName)}</strong>
     </button>`;
   }).join('')}</div>`;
 }
@@ -378,7 +383,6 @@ function renderGameSetup() {
   const bullChoice = rules.bullOutRule === 'no_bullout' ? '' : `
     <div class="game-panel">
       <h3>Bull-Off: Wer hat gewonnen?</h3>
-      <p>Wähle die Partei, die das Bull-Off gewonnen hat.</p>
       <div class="game-bull-options">${parties.map((party) =>
         `<button type="button" class="button ${selectedBullWinnerEntryId === party.id ? 'button-primary' : 'button-secondary'}" data-action="bull-winner" data-entry-id="${escapeHtml(party.id)}">${escapeHtml(partyName(party))}</button>`
       ).join('')}</div>
@@ -839,7 +843,9 @@ function updateTournamentDetails(tournament) {
   tournamentStatus.textContent = ({ draft: 'Entwurf', open: 'offen', running: 'laufend' })[tournament.status] || tournament.status;
   tournamentStatus.className = `status-pill${tournament.status === 'open' ? ' is-open' : tournament.status === 'running' ? ' is-running' : ''}`;
   const date = tournament.tournament_date;
-  tournamentDate.textContent = `Datum: ${date ? new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' }).format(new Date(`${date}T00:00:00`)) : 'noch offen'}`;
+  tournamentDate.textContent = date
+    ? new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' }).format(new Date(`${date}T00:00:00`))
+    : 'noch nicht terminiert';
 }
 
 async function refreshHealth() {

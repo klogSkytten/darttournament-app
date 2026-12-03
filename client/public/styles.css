@@ -70,11 +70,11 @@ input:not([type="checkbox"]), select { width: 100%; min-height: 40px; padding: 8
 .participant-tile img.is-team { width: 56px; flex-basis: 56px; }
 .participant-tile strong { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
 .match-list { display: grid; gap: 10px; }
-.match-card { display: grid; width: 100%; min-height: 82px; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: white; color: var(--ink); text-align: center; cursor: pointer; }
+.match-card { display: grid; width: 100%; min-height: 82px; grid-template-columns: minmax(0, 1fr) auto auto auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: white; color: var(--ink); text-align: center; cursor: pointer; }
 .match-card:hover { border-color: var(--prime); }
 .match-card.is-running { border-color: var(--sec); background: rgb(212 175 55 / 16%); box-shadow: inset 4px 0 var(--sec); }
 .match-card strong { overflow-wrap: anywhere; }
-.match-card-center { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.match-card-center { color: var(--muted); font-size: 12px; }
 .match-card-score { color: var(--prime); font-size: 12px; font-weight: 700; white-space: nowrap; }
 .game-view { display: grid; gap: 12px; }
 .game-back { display: inline-flex; align-items: center; gap: 8px; justify-self: start; }

@@ -65,7 +65,9 @@ test('client route and its assets are served without capturing unrelated paths',
     assert.ok(response, `Client did not start: ${output}`);
     assert.equal(response.status, 200);
     assert.match(await response.text(), /Dartturnier Client/);
-    assert.match(await (await fetch(`${base}/client`)).text(), new RegExp(`v${require('../package.json').version.replaceAll('.', '\\.')}`));
+    const page = await (await fetch(`${base}/client`)).text();
+    assert.match(page, new RegExp(`v${require('../package.json').version.replaceAll('.', '\\.')}`));
+    assert.doesNotMatch(page, /Deine Spiele/);
     assert.equal((await fetch(`${base}/client/app.js`)).status, 200);
     for (const asset of ['logo-wordmark.svg', 'logo-icon.svg', 'bg-board.css', 'avatar.global.js']) {
       assert.equal((await fetch(`${base}/client/${asset}`)).status, 200);
@@ -117,7 +119,9 @@ test('registration refresh synchronizes entries without losing the form and keep
   assert.equal(elements.entryCount.textContent, '(1)');
   assert.match(elements.entriesList.innerHTML, /Ada Test/);
   assert.equal(elements.tournamentStatus.textContent, 'offen');
-  assert.match(elements.tournamentDate.textContent, /02\.12\.2026/);
+  assert.equal(elements.tournamentDate.textContent, '02.12.2026');
+  context.updateTournamentDetails({ status: 'open', tournament_date: null });
+  assert.equal(elements.tournamentDate.textContent, 'noch nicht terminiert');
   elements.teamMode.checked = true;
   elements.teamMode.handlers.change();
   assert.ok(!elements.participantChoice.options.some((option) => option.value === 'ada'));
@@ -217,8 +221,18 @@ test('running tournament displays the assigned board match list', async () => {
       startRule: 'single_in', checkoutRule: 'double_out', bullOutRule: 'classic',
     },
     participants: [
-      { slot: 1, name: '<Alex>', setsWon: 0, legsWon: 0 },
-      { slot: 2, name: 'Bea', setsWon: 0, legsWon: 0 },
+      { slot: 1, name: '<Alex>', setsWon: 1, legsWon: 2 },
+      { slot: 2, name: 'Bea', setsWon: 0, legsWon: 1 },
+    ],
+  };
+  const setMatch = {
+    ...match,
+    id: 'match-8',
+    status: 'scheduled',
+    rules: { ...match.rules, setsToWin: 2 },
+    participants: [
+      { slot: 1, name: 'Chris', setsWon: 1, legsWon: 3 },
+      { slot: 2, name: 'Dana', setsWon: 0, legsWon: 2 },
     ],
   };
   const context = vm.createContext({
@@ -232,7 +246,7 @@ test('running tournament displays the assigned board match list', async () => {
         '/api/ready': { ok: true, json: async () => ({ ok: true, checks: { database: 'ok' } }) },
         '/api/client/tournament': { ok: true, json: async () => ({ ok: true, data: tournament }) },
         '/api/client/session': { ok: true, json: async () => ({ ok: true, data: { tournament, boardNumber: 2 } }) },
-        '/api/client/matches': { ok: true, json: async () => ({ ok: true, data: { boardNumber: 2, matches: [match] } }) },
+        '/api/client/matches': { ok: true, json: async () => ({ ok: true, data: { boardNumber: 2, matches: [match, setMatch] } }) },
       };
       return responses[url];
     },
@@ -244,8 +258,12 @@ test('running tournament displays the assigned board match list', async () => {
   assert.equal(elements.gameMode.hidden, false);
   assert.equal(elements.matchListView.hidden, false);
   assert.equal(elements.gameView.hidden, true);
-  assert.match(elements.matchList.innerHTML, /<button[^>]+data-match-id="match-7"/);
-  assert.match(elements.matchList.innerHTML, /S 0 : 0 · L 0 : 0/);
+  context.renderMatches([match, { ...setMatch, status: 'in_progress' }]);
+  const cards = elements.matchList.innerHTML.match(/<button[\s\S]*?<\/button>/g);
+  assert.equal(cards.length, 2);
+  assert.match(cards[0], /<strong>&lt;Alex&gt;<\/strong>\s*<span class="match-card-score">2<\/span>\s*<span class="match-card-center">vs\.<\/span>\s*<span class="match-card-score">1<\/span>\s*<strong>Bea<\/strong>/);
+  assert.match(cards[1], /<strong>Chris<\/strong>\s*<span class="match-card-score">1<\/span>\s*<span class="match-card-center">vs\.<\/span>\s*<span class="match-card-score">0<\/span>\s*<strong>Dana<\/strong>/);
+  assert.match(cards[1], /class="match-card is-running"[^>]+data-match-id="match-8"/);
   assert.match(elements.matchList.innerHTML, /&lt;Alex&gt;/);
   assert.doesNotMatch(elements.matchList.innerHTML, /<Alex>/);
   assert.doesNotMatch(elements.matchList.innerHTML, /Spiel 7|Gruppenphase|X01 501|Double Out/);
@@ -339,6 +357,7 @@ test('opening a match starts its game view and submits a complete visit with the
   assert.match(elements.gameContent.innerHTML, /game-start-score">501<\/h1>/);
   assert.doesNotMatch(elements.gameContent.innerHTML, /X01 501|PDC-Bull-Off/);
   assert.match(elements.gameContent.innerHTML, /Wurf auf das Bullseye\. Es muss das Bullseye oder Single Bull getroffen werden\. Das höhere Feld fängt an\./);
+  assert.doesNotMatch(elements.gameContent.innerHTML, /Wähle die Partei, die das Bull-Off gewonnen hat\./);
   assert.match(elements.gameContent.innerHTML, /class="game-setup-entries"/);
   assert.match(elements.gameContent.innerHTML, /class="game-actions game-start-actions"/);
 
