@@ -2506,11 +2506,14 @@ function renderResultsStep(section) {
   const tournamentFinished = state.currentTournamentStatus === 'finished';
   const schedule = buildMatchSchedule();
   const groupPhaseEnabled = state.configuration.groupPhaseEnabled !== false;
-  const readyToStart = entryCount >= 2 && entryCount <= 256 && hasDraw()
+  const hasBoards = Number(state.configuration.boardCount) >= 1;
+  const readyToStart = entryCount >= 2 && entryCount <= 256 && hasDraw() && hasBoards
     && schedule.some((match) => match.phase === (groupPhaseEnabled ? 'Gruppenphase' : 'Endrunde')
       && match.firstEntryId && match.secondEntryId && (groupPhaseEnabled || match.bracketRound === 0));
   const startMessage = !hasDraw()
     ? 'Für den Start ist die Auslosung erforderlich!'
+    : !hasBoards
+      ? 'Für den Start muss mindestens ein Dartboard konfiguriert sein.'
     : tournamentStarted
       ? 'Das Turnier läuft. Ergebnisse aktiver Spiele können eingegeben oder geändert werden.'
       : tournamentFinished

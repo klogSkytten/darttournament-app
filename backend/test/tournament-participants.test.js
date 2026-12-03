@@ -300,6 +300,7 @@ test('renaming a reused team preserves its identity and rolls back name conflict
       checkoutRule: 'single_out',
       bullOutRule: 'classic',
     };
+    await put(`/api/tournaments/${runningTournament.id}/boards`, { count: 2 });
     const started = await post(`/api/tournaments/${runningTournament.id}/start`, {
       ruleKey: 'group',
       rules,
@@ -312,6 +313,23 @@ test('renaming a reused team preserves its identity and rolls back name conflict
     const savedMatches = await (await fetch(`${base}/api/tournaments/${runningTournament.id}/matches`)).json();
     assert.equal(savedMatches.data.activePhase.name, 'Gruppenphase');
     assert.equal(savedMatches.data.matches.length, 6);
+    assert.deepEqual(savedMatches.data.matches.map((match) => match.boardNumber), [1, 2, 1, 2, 1, 2]);
+    const clientSessions = await Promise.all(Array.from({ length: 2 }, () => fetch(`${base}/api/client/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })));
+    assert.ok(clientSessions.every((response) => response.status === 201));
+    const boardMatchLists = await Promise.all(clientSessions.map(async (response) => {
+      const session = await response.json();
+      const cookie = response.headers.get('set-cookie').split(';')[0];
+      const matchesResponse = await fetch(`${base}/api/client/matches`, { headers: { Cookie: cookie } });
+      return { session: session.data, ...(await matchesResponse.json()) };
+    }));
+    assert.deepEqual(boardMatchLists.map((list) => list.data.matches.map((match) => match.matchNumber)), [[1, 3, 5], [2, 4, 6]]);
+    assert.ok(boardMatchLists.every((list) => list.data.boardNumber === list.session.boardNumber));
+    assert.equal(boardMatchLists[0].data.matches[0].rules.startingScore, 301);
+    assert.equal((await fetch(`${base}/api/client/matches`)).status, 401);
     const firstMatch = savedMatches.data.matches[0];
     const resultPath = `/api/tournaments/${runningTournament.id}/matches/${firstMatch.id}/result`;
     const resultFor = (firstLegs, secondLegs) => [

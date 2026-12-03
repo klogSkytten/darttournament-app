@@ -28,6 +28,10 @@ view shows it as in timeout. Disconnecting a client immediately revokes its
 token and releases its board. A client that loses its assignment can request
 a new one explicitly.
 
+At tournament start, known matches are assigned round-robin by match number
+across the configured boards. Clients retrieve only their own board's matches
+through the authenticated client API.
+
 An assigned client can register individual players or form teams until the
 tournament starts. The backend checks the assignment and tournament status
 within the registration transaction. Existing individual entries can be

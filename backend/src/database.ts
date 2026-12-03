@@ -280,6 +280,7 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
         group_id UUID,
         round_number INTEGER NOT NULL CHECK (round_number > 0),
         match_number INTEGER NOT NULL CHECK (match_number > 0),
+        board_number INTEGER CHECK (board_number > 0),
         status TEXT NOT NULL DEFAULT 'scheduled'
           CHECK (status IN ('scheduled', 'in_progress', 'completed', 'cancelled')),
         scheduled_at TIMESTAMPTZ,
@@ -297,6 +298,16 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
           REFERENCES tournament_phase_groups (id, phase_id)
           ON DELETE CASCADE
       );
+
+      ALTER TABLE tournament_matches
+        ADD COLUMN IF NOT EXISTS board_number INTEGER CHECK (board_number > 0);
+
+      UPDATE tournament_matches tm
+      SET board_number = ((tm.match_number - 1) % t.dartboard_count) + 1
+      FROM tournaments t
+      WHERE tm.tournament_id = t.id
+        AND tm.board_number IS NULL
+        AND t.dartboard_count > 0;
 
       CREATE TABLE IF NOT EXISTS tournament_match_participants (
         tournament_id UUID NOT NULL,

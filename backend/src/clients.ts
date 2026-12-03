@@ -27,7 +27,10 @@ function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-export async function lockClientTournament(client: PoolClient, req: Request): Promise<string | null> {
+export async function lockClientAssignment(
+  client: PoolClient,
+  req: Request,
+): Promise<{ tournamentId: string; boardNumber: number } | null> {
   const token = tokenFromCookie(req);
   if (!token) return null;
   await client.query('SELECT pg_advisory_xact_lock(827364827365)');
@@ -36,19 +39,117 @@ export async function lockClientTournament(client: PoolClient, req: Request): Pr
   );
   if (!tournament.rowCount) return null;
   const assignment = await client.query(
-    `SELECT id FROM tournament_board_clients
+    `SELECT board_number FROM tournament_board_clients
      WHERE tournament_id = $1 AND client_secret_hash = $2 AND revoked_at IS NULL
        AND board_number IS NOT NULL AND reservation_expires_at > clock_timestamp() AND token_expires_at > clock_timestamp()
      FOR UPDATE`,
     [tournament.rows[0].id, hashToken(token)],
   );
-  return assignment.rowCount ? tournament.rows[0].id : null;
+  return assignment.rowCount ? {
+    tournamentId: tournament.rows[0].id as string,
+    boardNumber: assignment.rows[0].board_number as number,
+  } : null;
+}
+
+export async function lockClientTournament(client: PoolClient, req: Request): Promise<string | null> {
+  const assignment = await lockClientAssignment(client, req);
+  return assignment?.tournamentId || null;
 }
 
 function setToken(res: Response, req: Request, token: string) {
   const secure = req.secure || req.get('x-forwarded-proto')?.split(',')[0].trim() === 'https';
   res.cookie(cookieName, token, { httpOnly: true, sameSite: 'strict', secure, path: '/', maxAge: 86400000 });
 }
+
+clientRouter.get('/api/client/matches', async (req, res) => {
+  let client: PoolClient;
+  try {
+    client = await database.connect();
+  } catch (error) {
+    console.error('Failed to connect while loading client matches:', error);
+    return problem(res, 500, 'INTERNAL_ERROR', 'Die Spiele konnten nicht geladen werden.');
+  }
+  try {
+    await client.query('BEGIN');
+    const assignment = await lockClientAssignment(client, req);
+    if (!assignment) {
+      await client.query('ROLLBACK');
+      return problem(res, 401, 'CLIENT_UNAUTHORIZED', 'Die Client-Zuordnung ist nicht mehr gültig.');
+    }
+    const result = await client.query(
+      `SELECT
+         tm.id, tm.match_number, tm.round_number, tm.status AS match_status,
+         tp.phase_type, tp.name AS phase_name, tp.status AS phase_status,
+         tpr.sets_to_win, tpr.legs_to_win, tpr.starting_score,
+         tpr.start_rule, tpr.checkout_rule, tpr.bull_out_rule,
+         tmp.slot, tmp.tournament_entry_id,
+         COALESCE(team.name, concat_ws(' ', person.first_name, person.last_name)) AS participant_name,
+         COALESCE(ter.sets_won, 0) AS sets_won,
+         COALESCE(ter.legs_won, 0) AS legs_won,
+         tmr.tournament_entry_id AS winner_entry_id
+       FROM tournament_matches tm
+       JOIN tournament_phases tp ON tp.id = tm.phase_id
+       LEFT JOIN tournament_phase_rules tpr ON tpr.phase_id = tp.id
+       LEFT JOIN tournament_match_participants tmp ON tmp.match_id = tm.id
+       LEFT JOIN tournament_entries te ON te.id = tmp.tournament_entry_id
+       LEFT JOIN persons person ON person.id = te.person_id
+       LEFT JOIN teams team ON team.id = te.team_id
+       LEFT JOIN tournament_match_entry_results ter
+         ON ter.match_id = tm.id AND ter.tournament_entry_id = tmp.tournament_entry_id
+       LEFT JOIN tournament_match_results tmr ON tmr.match_id = tm.id
+       WHERE tm.tournament_id = $1 AND tm.board_number = $2
+         AND tm.status IN ('scheduled', 'in_progress')
+       ORDER BY tm.match_number, tmp.slot`,
+      [assignment.tournamentId, assignment.boardNumber],
+    );
+    const matchesById = new Map<string, Record<string, unknown> & { participants: unknown[] }>();
+    for (const row of result.rows) {
+      let match = matchesById.get(row.id as string);
+      if (!match) {
+        match = {
+          id: row.id,
+          matchNumber: row.match_number,
+          roundNumber: row.round_number,
+          status: row.match_status,
+          phaseType: row.phase_type,
+          phaseName: row.phase_name,
+          phaseStatus: row.phase_status,
+          rules: row.sets_to_win === null ? null : {
+            setsToWin: row.sets_to_win,
+            legsToWin: row.legs_to_win,
+            startingScore: row.starting_score,
+            startRule: row.start_rule,
+            checkoutRule: row.checkout_rule,
+            bullOutRule: row.bull_out_rule,
+          },
+          winnerEntryId: row.winner_entry_id,
+          participants: [],
+        };
+        matchesById.set(row.id as string, match);
+      }
+      if (row.tournament_entry_id) {
+        match.participants.push({
+          slot: row.slot,
+          tournamentEntryId: row.tournament_entry_id,
+          name: row.participant_name,
+          setsWon: row.sets_won,
+          legsWon: row.legs_won,
+        });
+      }
+    }
+    await client.query('COMMIT');
+    return res.json({
+      ok: true,
+      data: { boardNumber: assignment.boardNumber, matches: [...matchesById.values()] },
+    });
+  } catch (error) {
+    await rollback(client);
+    console.error('Failed to load client matches:', error);
+    return problem(res, 500, 'INTERNAL_ERROR', 'Die Spiele konnten nicht geladen werden.');
+  } finally {
+    client.release();
+  }
+});
 
 async function rollback(client: PoolClient) {
   try {

@@ -13,7 +13,8 @@ function makeElements() {
     'participantChoice', 'joinTeam', 'newPersonFields', 'firstName', 'lastName',
     'nickname', 'gender', 'registerParticipant', 'registrationStatus',
     'teamMode', 'teamFields', 'entryCount', 'entriesList', 'tournamentDate',
-    'tournamentStatus', 'backendHealthStatus', 'databaseHealthStatus',
+    'tournamentStatus', 'gameMode', 'matchListHeading', 'matchList',
+    'backendHealthStatus', 'databaseHealthStatus',
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, {
     textContent: '', hidden: false, value: '', options: [], handlers: {},
@@ -200,6 +201,51 @@ test('client registers, reports lost assignments and permits an explicit retry',
   assert.equal(elements.heading.textContent, 'Verbindung zum Backend fehlgeschlagen.');
 });
 
+test('running tournament displays the assigned board match list', async () => {
+  const elements = makeElements();
+  const tournament = { id: 'tournament', name: 'Finale', status: 'running' };
+  const match = {
+    matchNumber: 7,
+    roundNumber: 1,
+    status: 'scheduled',
+    phaseName: 'Gruppenphase',
+    rules: {
+      setsToWin: 1, legsToWin: 3, startingScore: 501,
+      startRule: 'single_in', checkoutRule: 'double_out', bullOutRule: 'classic',
+    },
+    participants: [
+      { slot: 1, name: '<Alex>', setsWon: 0, legsWon: 0 },
+      { slot: 2, name: 'Bea', setsWon: 0, legsWon: 0 },
+    ],
+  };
+  const context = vm.createContext({
+    document: { getElementById: (id) => elements[id] },
+    window: { setTimeout() {}, setInterval() {} },
+    Date: { now: () => 1 },
+    Option: function Option(text, value) { this.text = text; this.value = value; },
+    fetch: async (url) => {
+      const responses = {
+        '/api/health': { ok: true, json: async () => ({ status: 'ok', service: 'backend' }) },
+        '/api/ready': { ok: true, json: async () => ({ ok: true, checks: { database: 'ok' } }) },
+        '/api/client/tournament': { ok: true, json: async () => ({ ok: true, data: tournament }) },
+        '/api/client/session': { ok: true, json: async () => ({ ok: true, data: { tournament, boardNumber: 2 } }) },
+        '/api/client/matches': { ok: true, json: async () => ({ ok: true, data: { boardNumber: 2, matches: [match] } }) },
+      };
+      return responses[url];
+    },
+    console: { error() {} },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(elements.registration.hidden, true);
+  assert.equal(elements.gameMode.hidden, false);
+  assert.equal(elements.matchListHeading.textContent, 'Spiele · Dartboard 2');
+  assert.match(elements.matchList.innerHTML, /Spiel 7 · Gruppenphase/);
+  assert.match(elements.matchList.innerHTML, /X01 501/);
+  assert.match(elements.matchList.innerHTML, /&lt;Alex&gt;/);
+  assert.doesNotMatch(elements.matchList.innerHTML, /<Alex>/);
+});
+
 test('health icons reflect backend and database failures and recovery', async () => {
   const elements = makeElements();
   let backend = true;
@@ -263,6 +309,9 @@ test('participant registration retains failed input and discards it on tournamen
     fetch: async (url, options) => {
       if (url === '/api/health') return { ok: true, json: async () => ({ status: 'ok', service: 'backend' }) };
       if (url === '/api/ready') return { ok: true, json: async () => ({ ok: true, checks: { database: 'ok' } }) };
+      if (url === '/api/client/matches') {
+        return { ok: true, json: async () => ({ ok: true, data: { boardNumber: 1, matches: [] } }) };
+      }
       requests.push({ url, options });
       const [status, data] = responses.shift();
       return { ok: status < 400, status, json: async () => data };
@@ -292,5 +341,6 @@ test('participant registration retains failed input and discards it on tournamen
   await nextUpdate();
   assert.equal(elements.registration.hidden, true);
   assert.equal(elements.firstName.value, '');
-  assert.match(elements.message.textContent, /Spielmodus/);
+  assert.equal(elements.gameMode.hidden, false);
+  assert.match(elements.matchList.textContent, /keine Spiele zugewiesen/);
 });

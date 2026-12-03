@@ -17,6 +17,9 @@ const teamMode = document.getElementById('teamMode');
 const teamFields = document.getElementById('teamFields');
 const entryCount = document.getElementById('entryCount');
 const entriesList = document.getElementById('entriesList');
+const gameMode = document.getElementById('gameMode');
+const matchListHeading = document.getElementById('matchListHeading');
+const matchList = document.getElementById('matchList');
 const tournamentDate = document.getElementById('tournamentDate');
 const tournamentStatus = document.getElementById('tournamentStatus');
 
@@ -31,6 +34,7 @@ let registrationRequest = 0;
 let nextOptionsRefresh = 0;
 let submitting = false;
 let connectionFailed = false;
+let nextMatchRefresh = 0;
 
 function setAssignedBoard(board) {
   assignedBoard = board;
@@ -109,6 +113,63 @@ function renderEntries(entries) {
         { size: 36, gender: members[0]?.gender, letters: 1, color: '#12355b' });
     return `<article class="participant-tile"><img${entry.team_name ? ' class="is-team"' : ''} src="${escapeHtml(avatar)}" alt="" aria-hidden="true"><strong>${escapeHtml(name)}</strong></article>`;
   }).join('')}</div>`;
+}
+
+function renderMatches(matches) {
+  if (!matches.length) {
+    matchList.textContent = 'Diesem Dartboard sind derzeit keine Spiele zugewiesen.';
+    return;
+  }
+  const ruleLabels = {
+    single_in: 'Single In',
+    double_in: 'Double In',
+    master_in: 'Master In',
+    single_out: 'Single Out',
+    double_out: 'Double Out',
+    master_out: 'Master Out',
+    no_bullout: 'Kein Bull-Off',
+    classic: 'Klassisches Bull-Off',
+    pdc: 'PDC-Bull-Off'
+  };
+  matchList.innerHTML = `<div class="match-list">${matches.map((match) => {
+    const participants = match.participants || [];
+    const first = participants.find((participant) => participant.slot === 1);
+    const second = participants.find((participant) => participant.slot === 2);
+    const rules = match.rules;
+    const format = rules
+      ? `X01 ${rules.startingScore} · ${rules.setsToWin > 1
+        ? `Sets: First to ${rules.setsToWin} · Legs: First to ${rules.legsToWin}`
+        : `Legs: First to ${rules.legsToWin}`} · ${ruleLabels[rules.startRule]} · ${ruleLabels[rules.checkoutRule]} · ${ruleLabels[rules.bullOutRule]}`
+      : 'Regeln werden geladen.';
+    const score = (participant) => participant
+      ? `<span class="match-card-score">Sets ${participant.setsWon} · Legs ${participant.legsWon}</span>`
+      : '';
+    return `<article class="match-card">
+      <div class="match-card-header"><span class="match-card-title">Spiel ${match.matchNumber} · ${escapeHtml(match.phaseName)}</span>${match.status === 'in_progress' ? '<span class="match-card-status">Läuft</span>' : ''}</div>
+      <div class="match-card-participants">
+        <strong>${escapeHtml(first?.name || 'Teilnehmer 1')}${score(first)}</strong>
+        <span>vs.</span>
+        <strong>${escapeHtml(second?.name || 'Teilnehmer 2')}${score(second)}</strong>
+      </div>
+      <p class="match-card-rules">${escapeHtml(format)}</p>
+    </article>`;
+  }).join('')}</div>`;
+}
+
+async function loadAssignedMatches() {
+  try {
+    const response = await fetch('/api/client/matches', { cache: 'no-store' });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || 'Die Spiele konnten nicht geladen werden.');
+    if (!Array.isArray(result.data?.matches)) throw new Error('Die Spielliste hat ein ungültiges Format.');
+    matchListHeading.textContent = `Spiele · Dartboard ${result.data.boardNumber}`;
+    renderMatches(result.data.matches);
+  } catch (error) {
+    matchList.textContent = error.message || 'Die Spiele konnten nicht geladen werden.';
+    console.error('Could not load client matches:', error);
+  } finally {
+    nextMatchRefresh = Date.now() + 2000;
+  }
 }
 
 async function loadRegistrationOptions() {
@@ -267,6 +328,8 @@ async function updateTournament() {
       tournamentId = null;
       setAssignedBoard(null);
       registration.hidden = true;
+      gameMode.hidden = true;
+      matchList.textContent = '';
       assignmentLost = false;
       retryButton.hidden = true;
       heading.textContent = 'Aktuell ist kein Turnier aktiv.';
@@ -275,6 +338,8 @@ async function updateTournament() {
       if (tournamentId !== result.data.id) {
         resetRegistration();
         registration.hidden = true;
+        gameMode.hidden = true;
+        matchList.textContent = '';
         tournamentId = result.data.id;
         setAssignedBoard(null);
         nextHeartbeat = 0;
@@ -285,9 +350,7 @@ async function updateTournament() {
       if (result.data.status === 'running') {
         if (!registration.hidden || optionsLoaded) resetRegistration();
         registration.hidden = true;
-        if (assignedBoard !== null) {
-          message.textContent = 'Das Turnier läuft. Der Spielmodus wird noch eingerichtet.';
-        }
+        gameMode.hidden = assignedBoard === null;
       }
       if (!assignmentLost && Date.now() >= nextHeartbeat) {
         const sessionResponse = await fetch('/api/client/session', {
@@ -307,21 +370,23 @@ async function updateTournament() {
           }
           setAssignedBoard(null);
           registration.hidden = true;
+          gameMode.hidden = true;
           heading.textContent = result.data.name;
           message.textContent = session.detail;
         } else if (session.data && session.data.tournament.id === tournamentId) {
           setAssignedBoard(session.data.boardNumber);
           heading.textContent = session.data.tournament.name;
-          message.textContent = session.data.tournament.status === 'running'
-            ? 'Das Turnier läuft. Der Spielmodus wird noch eingerichtet.'
-            : '';
+          message.textContent = '';
           if (session.data.tournament.status === 'running') {
             if (!registration.hidden || optionsLoaded) resetRegistration();
             registration.hidden = true;
+            gameMode.hidden = false;
           } else if (!optionsLoaded) {
+            gameMode.hidden = true;
             registerButton.disabled = false;
             await loadRegistrationOptions();
           } else {
+            gameMode.hidden = true;
             registration.hidden = false;
           }
         } else {
@@ -330,6 +395,10 @@ async function updateTournament() {
       }
       if (assignedBoard !== null && result.data.status !== 'running' && !submitting && Date.now() >= nextOptionsRefresh) {
         await loadRegistrationOptions();
+      }
+      if (assignedBoard !== null && result.data.status === 'running' && Date.now() >= nextMatchRefresh) {
+        gameMode.hidden = false;
+        await loadAssignedMatches();
       }
     }
   } catch (error) {

@@ -673,7 +673,7 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
       return res.status(409).json({ ok: false, message: 'Another tournament is already running' });
     }
     const tournamentResult = await client.query(
-      'SELECT id, status, draw FROM tournaments WHERE id = $1 FOR UPDATE',
+      'SELECT id, status, draw, dartboard_count FROM tournaments WHERE id = $1 FOR UPDATE',
       [req.params.id],
     );
     if (tournamentResult.rows.length === 0) {
@@ -684,6 +684,10 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
     if (!['draft', 'open'].includes(tournament.status)) {
       await client.query('ROLLBACK');
       return res.status(409).json({ ok: false, message: 'Tournament has already started' });
+    }
+    if (!Number.isSafeInteger(tournament.dartboard_count) || tournament.dartboard_count < 1) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ ok: false, message: 'At least one dartboard must be configured before starting' });
     }
 
     const entryResult = await client.query(
@@ -742,6 +746,8 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
     });
     if (actualPairs.size !== expectedPairs.size
       || [...expectedPairs].some(([key, count]) => actualPairs.get(key) !== count)
+      || matchNumbers.size !== matchPayload.length
+      || Array.from({ length: matchPayload.length }, (_value, index) => !matchNumbers.has(index + 1)).some(Boolean)
       || !validSchedule) {
       await client.query('ROLLBACK');
       return res.status(400).json({ ok: false, message: 'The active-phase match schedule does not match the saved draw' });
@@ -829,11 +835,13 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
       groupId: match.groupIndex === null ? null : phaseGroupIds.get(match.groupIndex),
       roundNumber: match.roundNumber,
       number: match.number,
+      boardNumber: ((match.number - 1) % tournament.dartboard_count) + 1,
     }));
     const matchResult = await client.query(
-      `INSERT INTO tournament_matches (tournament_id, phase_id, group_id, round_number, match_number)
-       SELECT $1, $2, x."groupId"::uuid, x."roundNumber", x.number
-       FROM jsonb_to_recordset($3::jsonb) AS x("groupId" text, "roundNumber" integer, number integer)
+      `INSERT INTO tournament_matches
+         (tournament_id, phase_id, group_id, round_number, match_number, board_number)
+       SELECT $1, $2, x."groupId"::uuid, x."roundNumber", x.number, x."boardNumber"
+       FROM jsonb_to_recordset($3::jsonb) AS x("groupId" text, "roundNumber" integer, number integer, "boardNumber" integer)
        RETURNING id, match_number`,
       [req.params.id, phase.id, JSON.stringify(matchesToInsert)],
     );
@@ -893,7 +901,7 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
     const matchResult = await database.query(
       `
         SELECT
-          tm.id, tm.match_number, tm.round_number, tm.status AS match_status,
+          tm.id, tm.match_number, tm.round_number, tm.board_number, tm.status AS match_status,
           tp.phase_type, tp.name AS phase_name, tp.status AS phase_status,
           tpr.sets_to_win, tpr.legs_to_win, tpr.starting_score,
           tpr.start_rule, tpr.checkout_rule, tpr.bull_out_rule,
@@ -926,6 +934,7 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
           id: row.id,
           matchNumber: row.match_number,
           roundNumber: row.round_number,
+          boardNumber: row.board_number,
           status: row.match_status,
           phaseType: row.phase_type,
           phaseName: row.phase_name,

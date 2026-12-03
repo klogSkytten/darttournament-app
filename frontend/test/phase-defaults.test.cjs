@@ -744,6 +744,7 @@ test('turnier start accepts drawn group schedules from 2 to 256 entries', async 
         state.currentTournamentId = 't';
         state.currentTournamentStatus = 'open';
         state.tournaments = [{ id: 't', status: 'open' }];
+        state.configuration.boardCount = '1';
         state.entries = Array.from({ length: ${count} }, (_, id) => ({ id: String(id), tournament_id: 't' }));
         resetPhaseDefaults(${count});
         const groupCount = currentGroupCount();
