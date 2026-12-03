@@ -45,6 +45,7 @@ let currentMatch = null;
 let currentGame = null;
 let currentDraft = [];
 let selectedMultiplier = 1;
+let selectedCurrentDraftDart = null;
 let correctionTurn = null;
 let selectedCorrectionDart = 0;
 let correctionStartScore = null;
@@ -348,7 +349,13 @@ function beginDart(dart) {
     renderGame();
     return;
   }
-  currentDraft.push(dart);
+  if (selectedCurrentDraftDart !== null && selectedCurrentDraftDart < currentDraft.length) {
+    currentDraft[selectedCurrentDraftDart] = dart;
+    selectedCurrentDraftDart = null;
+  } else {
+    selectedCurrentDraftDart = null;
+    currentDraft.push(dart);
+  }
   selectedMultiplier = 1;
   const entryId = currentGame.snapshot.currentEntryId;
   const outcome = inspectDarts(
@@ -416,58 +423,79 @@ function renderGame() {
   const currentParty = parties.find((party) => party.id === currentEntryId);
   const currentMember = currentParty?.members.find((member) => member.id === snapshot.currentPlayerId);
   const winnerParty = parties.find((party) => party.id === currentGame.winnerEntryId);
-  const scoreboard = parties.map((party) => `
-    <div class="game-score${party.id === currentEntryId ? ' is-current' : ''}">
-      <strong>${escapeHtml(partyName(party))}</strong>
-      <span>${snapshot.setsWon[party.id]} Sets · ${snapshot.legsWon[party.id]} Legs</span>
-      <strong>${snapshot.remainingScores[party.id]}</strong>
-      ${party.id === currentEntryId ? `<span>Am Zug${currentMember ? `: ${escapeHtml(currentMember.nickname || currentMember.name)}` : ''}</span>` : ''}
-    </div>`).join('');
-  const stats = currentGame.statistics.map((partyStats) => {
-    const party = parties.find((candidate) => candidate.id === partyStats.tournamentEntryId);
-    const formatStat = (value) => value === null ? '–' : Number(value).toFixed(2);
-    const memberRows = partyStats.members.length > 1 ? partyStats.members.map((member) => `
-      <div class="game-stat-row"><strong>${escapeHtml(member.name)}</strong><span>${formatStat(member.average)} Avg</span><span>${member.darts} Darts</span></div>`
-    ).join('') : '';
-    return `<div><div class="game-stat-row"><strong>${escapeHtml(partyName(party))}</strong><span>${formatStat(partyStats.average)} Avg</span><span>${partyStats.checkoutRate === null ? '–' : `${formatStat(partyStats.checkoutRate)}%`}</span></div>${memberRows}</div>`;
+  const statisticsByEntry = new Map((currentGame.statistics || [])
+    .map((stats) => [stats.tournamentEntryId, stats]));
+  const lastVisitsByEntry = new Map((currentGame.lastVisits || [])
+    .map((visit) => [visit.tournamentEntryId, visit]));
+  const scoreboard = parties.map((party) => {
+    const partyAverage = statisticsByEntry.get(party.id)?.average;
+    const averageText = partyAverage === null || partyAverage === undefined
+      ? '–' : Number(partyAverage).toFixed(2);
+    const lastVisit = lastVisitsByEntry.get(party.id);
+    const lastVisitButton = lastVisit ? `
+      <button type="button" class="game-score-last-visit" data-action="correct-visit"
+        data-turn="${lastVisit.turnNumber}" aria-label="Letzte Aufnahme von ${escapeHtml(partyName(party))} korrigieren">
+        ${lastVisit.darts.map((dart) => `<span class="game-dart">${escapeHtml(displayDart(dart))}</span>`).join('')}
+        ${lastVisit.wasBust ? '<span class="game-dart is-bust">Bust</span>' : ''}
+      </button>` : '';
+    return `<div class="game-score${party.id === currentEntryId ? ' is-current' : ''}">
+      <strong class="game-score-name">${escapeHtml(partyName(party))}</strong>
+      <strong class="game-score-record">${snapshot.setsWon[party.id]} Sets - ${snapshot.legsWon[party.id]} Legs</strong>
+      <span class="game-score-average">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m4.93 4.93 14.14 14.14"></path></svg>
+        <span>${averageText}</span>
+      </span>
+      <strong class="game-score-remaining">${snapshot.remainingScores[party.id]}</strong>
+      ${lastVisitButton}
+    </div>`;
   }).join('');
-  const history = currentGame.lastVisits.map((visit) => {
-    const party = parties.find((candidate) => candidate.id === visit.tournamentEntryId);
-    const player = party?.members.find((member) => member.id === visit.playerId);
-    const label = party?.members.length > 1 ? `${partyName(party)} · ${player?.nickname || player?.name || ''}` : partyName(party);
-    return `<button type="button" data-action="correct-visit" data-turn="${visit.turnNumber}">
-      <span>${escapeHtml(label)} · ${visit.darts.map(displayDart).join(' ')}</span>
-      <strong>${visit.wasBust ? 'Bust' : `Rest ${visit.endScore}`}</strong>
-    </button>`;
-  }).join('');
-  const correctionLabel = correctionTurn === null ? '' : '<p class="game-notice">Korrekturmodus: Dart auswählen und ersetzen, dann bestätigen.</p>';
+  const currentTurn = currentParty && currentMember
+    ? currentMember.nickname || currentMember.name
+    : '';
+  const currentTurnCard = currentTurn ? `
+    <div class="game-current-turn"><strong>${escapeHtml(currentTurn)}</strong> ist an der Reihe</div>` : '';
   const correctionOutcome = correctionTurn === null ? null
     : inspectDarts(currentDraft, correctionStartScore, correctionOpened).status;
   const canSaveCorrection = correctionTurn !== null
     && (currentDraft.length === 3 || correctionOutcome === 'bust' || correctionOutcome === 'checkout');
-  const draft = currentDraft.map((dart, index) =>
-    `<button type="button" class="game-dart${correctionTurn !== null && index === selectedCorrectionDart ? ' is-selected' : ''}" data-action="select-dart" data-index="${index}">${escapeHtml(displayDart(dart))}</button>`
-  ).join('') + (correctionTurn !== null && currentDraft.length < 3
-    ? `<button type="button" class="game-dart${selectedCorrectionDart === currentDraft.length ? ' is-selected' : ''}" data-action="add-dart">+ Dart</button>`
+  const draft = currentDraft.map((dart, index) => {
+    const selected = correctionTurn !== null
+      ? index === selectedCorrectionDart
+      : index === selectedCurrentDraftDart;
+    const action = correctionTurn !== null ? 'select-dart' : 'select-current-dart';
+    return `<button type="button" class="game-dart${selected ? ' is-selected' : ''}" data-action="${action}" data-index="${index}" aria-pressed="${selected}"${gameBusy || pendingVisit ? ' disabled' : ''}>${escapeHtml(displayDart(dart))}</button>`;
+  }).join('') + (correctionTurn !== null && currentDraft.length < 3
+    ? `<button type="button" class="game-dart${selectedCorrectionDart === currentDraft.length ? ' is-selected' : ''}" data-action="add-dart"${gameBusy || pendingVisit ? ' disabled' : ''}>+ Dart</button>`
     : '');
+  const draftArea = correctionTurn !== null ? `
+      <div class="game-correction-row">
+        <div class="game-darts">${draft}</div>
+        <div class="game-correction-actions">
+          <button type="button" class="game-correction-button game-correction-cancel" data-action="cancel-correction"
+            aria-label="Abbrechen" title="Abbrechen"${pendingVisit ? ' disabled' : ''}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>
+          </button>
+          <button type="button" class="game-correction-button game-correction-save" data-action="save-correction"
+            aria-label="Korrektur bestätigen" title="Korrektur bestätigen"${gameBusy || pendingVisit || !canSaveCorrection ? ' disabled' : ''}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg>
+          </button>
+        </div>
+      </div>` : `<div class="game-darts">${draft}</div>`;
   const input = currentGame.status === 'playing' || configuredNoBullOff || correctionTurn !== null ? `
     <section class="game-panel">
-      <h2>${correctionTurn === null ? 'Aufnahme' : `Aufnahme ${correctionTurn} korrigieren`}</h2>
-      ${correctionLabel}
-      <div class="game-darts">${draft || '<span class="muted">Dart auswählen</span>'}</div>
-      <div class="game-multipliers">${[1, 2, 3].map((value) =>
-        `<button type="button" class="button ${selectedMultiplier === value ? 'button-primary' : 'button-secondary'}" data-action="multiplier" data-value="${value}">${value === 1 ? 'Single' : value === 2 ? 'Double' : 'Triple'}</button>`
-      ).join('')}</div>
+      <h2>${correctionTurn === null ? 'Aufnahme' : 'Aufnahme korrigieren'}</h2>
+      ${draftArea}
       <div class="game-keypad">${Array.from({ length: 20 }, (_, index) => index + 1).map((value) =>
         `<button type="button" class="game-key" data-action="number" data-value="${value}"${gameBusy || pendingVisit ? ' disabled' : ''}>${value}</button>`
       ).join('')}
+        <button type="button" class="game-key" data-action="bull"${selectedMultiplier === 3 || gameBusy || pendingVisit ? ' disabled' : ''}>BULL</button>
       </div>
       <div class="game-controls">
+        <button type="button" class="game-key${selectedMultiplier === 2 ? ' is-selected' : ''}" data-action="multiplier" data-value="2"${gameBusy || pendingVisit ? ' disabled' : ''}>Double</button>
+        <button type="button" class="game-key${selectedMultiplier === 3 ? ' is-selected' : ''}" data-action="multiplier" data-value="3"${gameBusy || pendingVisit ? ' disabled' : ''}>Triple</button>
         <button type="button" class="game-key" data-action="number" data-value="0"${selectedMultiplier !== 1 || gameBusy || pendingVisit ? ' disabled' : ''}>0</button>
-        <button type="button" class="game-key" data-action="bull"${selectedMultiplier === 3 || gameBusy || pendingVisit ? ' disabled' : ''}>BULL</button>
         <button type="button" class="game-key" data-action="bouncer"${gameBusy || pendingVisit ? ' disabled' : ''}>Bouncer</button>
       </div>
-      ${correctionTurn !== null ? `<div class="game-actions"><button type="button" class="button button-secondary" data-action="cancel-correction"${pendingVisit ? ' disabled' : ''}>Abbrechen</button><button type="button" class="button button-primary" data-action="save-correction"${gameBusy || pendingVisit || !canSaveCorrection ? ' disabled' : ''}>Korrektur bestätigen</button></div>` : ''}
     </section>` : '';
   const result = currentGame.status === 'awaiting_confirmation' && correctionTurn === null ? `
     <section class="game-panel">
@@ -492,12 +520,11 @@ function renderGame() {
   gameContent.innerHTML = `
     ${renderGameInfo(currentMatch.rules)}
     <section class="game-scoreboard">${scoreboard}</section>
+    ${currentTurnCard}
     ${input}
     ${result}
     ${pending}
     ${bullCorrection}
-    <section class="game-panel"><h2>Statistik</h2><div class="game-statistics">${stats}</div></section>
-    <section class="game-panel"><h2>Letzte Aufnahmen</h2><div class="game-history">${history || '<span class="muted">Noch keine Aufnahmen</span>'}</div></section>
     ${gameError && !pendingVisit ? `<p class="game-notice" role="alert">${escapeHtml(gameError)}</p>` : ''}`;
 }
 
@@ -506,6 +533,7 @@ async function openGame(matchId) {
   storeGameId(matchId);
   autoResumeGame = false;
   currentDraft = [];
+  selectedCurrentDraftDart = null;
   pendingVisit = null;
   correctionTurn = null;
   correctionStartScore = null;
@@ -535,6 +563,7 @@ function closeGameView() {
   currentMatch = null;
   currentGame = null;
   currentDraft = [];
+  selectedCurrentDraftDart = null;
   pendingVisit = null;
   correctionTurn = null;
   correctionStartScore = null;
@@ -585,6 +614,7 @@ async function submitVisit(darts, turnNumber = null) {
     currentMatch = payload.match;
     currentGame = payload.game;
     currentDraft = [];
+    selectedCurrentDraftDart = null;
     pendingVisit = null;
     correctionTurn = null;
     correctionStartScore = null;
@@ -652,7 +682,8 @@ gameContent.addEventListener('click', (event) => {
     selectedBullWinnerEntryId = entryId;
     renderGame();
   } else if (action === 'multiplier') {
-    selectedMultiplier = Number(value);
+    const nextMultiplier = Number(value);
+    selectedMultiplier = selectedMultiplier === nextMultiplier ? 1 : nextMultiplier;
     renderGame();
   } else if (action === 'number') {
     beginDart({ kind: 'number', value: Number(value), multiplier: selectedMultiplier });
@@ -660,6 +691,9 @@ gameContent.addEventListener('click', (event) => {
     beginDart({ kind: 'bull', multiplier: selectedMultiplier === 2 ? 2 : 1 });
   } else if (action === 'bouncer') {
     beginDart({ kind: 'bouncer' });
+  } else if (action === 'select-current-dart') {
+    selectedCurrentDraftDart = selectedCurrentDraftDart === Number(index) ? null : Number(index);
+    renderGame();
   } else if (action === 'select-dart') {
     selectedCorrectionDart = Number(index);
     renderGame();
@@ -671,6 +705,7 @@ gameContent.addEventListener('click', (event) => {
     if (visit) {
       correctionTurn = visit.turnNumber;
       currentDraft = visit.darts.map((dart) => ({ ...dart }));
+      selectedCurrentDraftDart = null;
       correctionStartScore = visit.startScore;
       correctionOpened = visit.openedAtStart;
       selectedCorrectionDart = 0;
@@ -682,6 +717,7 @@ gameContent.addEventListener('click', (event) => {
   } else if (action === 'cancel-correction') {
     correctionTurn = null;
     currentDraft = [];
+    selectedCurrentDraftDart = null;
     correctionStartScore = null;
     correctionOpened = false;
     gameError = '';
@@ -693,6 +729,7 @@ gameContent.addEventListener('click', (event) => {
   } else if (action === 'discard-pending') {
     pendingVisit = null;
     currentDraft = [];
+    selectedCurrentDraftDart = null;
     correctionTurn = null;
     correctionStartScore = null;
     correctionOpened = false;
@@ -704,6 +741,7 @@ gameContent.addEventListener('click', (event) => {
     if (lastVisit) {
       correctionTurn = lastVisit.turnNumber;
       currentDraft = lastVisit.darts.map((dart) => ({ ...dart }));
+      selectedCurrentDraftDart = null;
       correctionStartScore = lastVisit.startScore;
       correctionOpened = lastVisit.openedAtStart;
       selectedCorrectionDart = 0;

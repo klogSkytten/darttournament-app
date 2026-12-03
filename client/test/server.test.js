@@ -280,7 +280,10 @@ test('opening a match starts its game view and submits a complete visit with the
       startRule: 'single_in', checkoutRule: 'double_out', bullOutRule: 'pdc',
     },
     parties: [
-      { id: 'entry-a', slot: 1, name: 'Ada', members: [{ id: 'person-a', name: 'Ada', nickname: null }] },
+      { id: 'entry-a', slot: 1, name: 'Team Ada', members: [
+        { id: 'person-a', name: 'Ada', nickname: null },
+        { id: 'person-aa', name: 'Alex', nickname: null },
+      ] },
       { id: 'entry-b', slot: 2, name: 'Bea', members: [{ id: 'person-b', name: 'Bea', nickname: null }] },
     ],
   };
@@ -295,20 +298,32 @@ test('opening a match starts its game view and submits a complete visit with the
     legsInSet: { 'entry-a': 0, 'entry-b': 0 },
     winnerEntryId: null, playerStats: {}, lastVisits: {},
   };
-  const gamePayload = (status, revision) => ({
-    match, game: {
+  const gamePayload = (status, revision) => {
+    const visit = {
+      id: 'visit-a', turnNumber: 1, setNumber: 1, legNumber: 1,
+      tournamentEntryId: 'entry-a', playerId: 'person-a',
+      darts: [{ kind: 'number', value: 0, multiplier: 1 }, { kind: 'number', value: 0, multiplier: 1 }, { kind: 'number', value: 0, multiplier: 1 }],
+      startScore: 501, endScore: 501, awardedPoints: 0, dartsThrown: 3,
+      wasBust: false, checkout: false, checkoutAttempts: 0, openedAtStart: true,
+    };
+    return { match, game: {
       status, revision, setup: revision === 0 ? {} : {
         teamFirstThrowers: { 'entry-a': 'person-a', 'entry-b': 'person-b' },
         bullOffWinnerEntryId: null,
       },
-      snapshot, visits: [], lastVisits: [], winnerEntryId: null,
+      snapshot, visits: revision >= 2 ? [visit] : [],
+      lastVisits: revision >= 2 ? [visit] : [], winnerEntryId: null,
       statistics: match.parties.map((party) => ({
-        tournamentEntryId: party.id, points: 0, darts: 0, average: null,
+        tournamentEntryId: party.id, points: 0, darts: 0,
+        average: party.id === 'entry-a' ? 42.5 : null,
         checkoutAttempts: 0, successfulCheckouts: 0, checkoutRate: null,
-        members: [{ personId: party.members[0].id, name: party.name, points: 0, darts: 0, average: null }],
+        members: party.members.map((member, index) => ({
+          personId: member.id, name: member.name, points: 0, darts: 0,
+          average: index === 0 ? 99.99 : null,
+        })),
       })),
-    }
-  });
+    } };
+  };
   let game = gamePayload('ready', 0);
   const requests = [];
   const context = vm.createContext({
@@ -368,7 +383,28 @@ test('opening a match starts its game view and submits a complete visit with the
 
   elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'start-game' } }) } });
   await new Promise((resolve) => setImmediate(resolve));
-  for (let index = 0; index < 3; index += 1) {
+  assert.match(elements.gameContent.innerHTML, /class="game-score-record">0 Sets - 0 Legs/);
+  assert.match(elements.gameContent.innerHTML, /class="game-score-average">[\s\S]*<span>42\.50<\/span>/);
+  assert.doesNotMatch(elements.gameContent.innerHTML, /99\.99|Statistik|Letzte Aufnahmen|Dart auswählen/);
+  assert.match(elements.gameContent.innerHTML, /class="game-current-turn"><strong>Ada<\/strong> ist an der Reihe/);
+  assert.match(elements.gameContent.innerHTML, /class="game-score-name">Team Ada<\/strong>/);
+  const emptyDarts = elements.gameContent.innerHTML.match(/<div class="game-darts">([\s\S]*?)<\/div>/);
+  assert.ok(emptyDarts);
+  assert.equal(emptyDarts[1], '');
+  const keypad = elements.gameContent.innerHTML.match(/<div class="game-keypad">([\s\S]*?)<\/div>/)[1];
+  assert.equal((keypad.match(/<button\b/g) || []).length, 21);
+  assert.match(keypad, />20<\/button>\s*<button[^>]+data-action="bull"/);
+  assert.match(elements.gameContent.innerHTML, /class="game-controls">[\s\S]*>Double<\/button>[\s\S]*>Triple<\/button>[\s\S]*>0<\/button>[\s\S]*>Bouncer<\/button>/);
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'number', value: '0' } }) } });
+  assert.match(elements.gameContent.innerHTML, /class="game-darts"><button[^>]+class="game-dart"/);
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'select-current-dart', index: '0' } }) } });
+  assert.match(elements.gameContent.innerHTML, /class="game-dart is-selected" data-action="select-current-dart"/);
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'number', value: '20' } }) } });
+  assert.match(elements.gameContent.innerHTML, /class="game-darts"><button[^>]+>S20<\/button><\/div>/);
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'select-current-dart', index: '0' } }) } });
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'number', value: '0' } }) } });
+  assert.equal((elements.gameContent.innerHTML.match(/data-action="select-current-dart"/g) || []).length, 1);
+  for (let index = 1; index < 3; index += 1) {
     elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'number', value: '0' } }) } });
   }
   await new Promise((resolve) => setImmediate(resolve));
@@ -380,6 +416,20 @@ test('opening a match starts its game view and submits a complete visit with the
     { kind: 'number', value: 0, multiplier: 1 },
   ]);
   assert.match(visitRequest.options.headers['X-Client-Session'], /^[0-9a-f-]{36}$/);
+  assert.match(elements.gameContent.innerHTML, /class="game-score-last-visit"[^>]+data-turn="1"/);
+
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'correct-visit', turn: '1' } }) } });
+  assert.match(elements.gameContent.innerHTML, /<h2>Aufnahme korrigieren<\/h2>/);
+  assert.doesNotMatch(elements.gameContent.innerHTML, /Aufnahme 1 korrigieren|Korrekturmodus:/);
+  assert.match(elements.gameContent.innerHTML, /class="game-correction-row">[\s\S]*class="game-correction-actions">[\s\S]*data-action="cancel-correction"[\s\S]*aria-label="Abbrechen"[\s\S]*data-action="save-correction"[\s\S]*aria-label="Korrektur bestätigen"/);
+  assert.doesNotMatch(elements.gameContent.innerHTML, /<div class="game-actions">/);
+  const cancelButton = elements.gameContent.innerHTML.match(/<button[^>]+game-correction-cancel[^>]*>([\s\S]*?)<\/button>/);
+  const confirmButton = elements.gameContent.innerHTML.match(/<button[^>]+game-correction-save[^>]*>([\s\S]*?)<\/button>/);
+  assert.ok(cancelButton && /<svg/.test(cancelButton[1]));
+  assert.ok(confirmButton && /<svg/.test(confirmButton[1]));
+  assert.equal(cancelButton[1].replace(/<[^>]*>/g, '').trim(), '');
+  assert.equal(confirmButton[1].replace(/<[^>]*>/g, '').trim(), '');
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'cancel-correction' } }) } });
 
   elements.backToMatches.handlers.click();
   assert.equal(elements.tournamentCard.hidden, false);
