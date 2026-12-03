@@ -73,13 +73,13 @@ teamMode.addEventListener('change', () => {
   updatePersonFields();
 });
 
-function fillOptions(select, people, defaultLabel, extraOption) {
+function fillOptions(select, people, defaultLabel, extraOption, showRegisteredStatus = true) {
   const previous = select.value;
   select.replaceChildren();
   select.add(new Option(defaultLabel, ''));
   if (extraOption) select.add(new Option('Teilnehmer anlegen', 'new'));
   for (const person of people) {
-    const label = `${person.first_name} ${person.last_name}${person.nickname ? ` (${person.nickname})` : ''}${person.registered ? ' – bereits angemeldet' : ''}`;
+    const label = `${person.first_name} ${person.last_name}${person.nickname ? ` (${person.nickname})` : ''}${showRegisteredStatus && person.registered ? ' – bereits angemeldet' : ''}`;
     select.add(new Option(label, person.id));
   }
   if (Array.from(select.options).some((option) => option.value === previous)) select.value = previous;
@@ -134,7 +134,7 @@ async function loadRegistrationOptions() {
       throw new Error(result.detail || 'Die Auswahl konnte nicht geladen werden.');
     }
     fillOptions(choice, result.data.persons.filter((person) => !person.registered), 'Bitte auswählen', true);
-    fillOptions(partner, result.data.persons, 'Bitte auswählen', false);
+    fillOptions(partner, result.data.persons, 'Bitte auswählen', false, false);
     renderEntries(result.data.entries);
     optionsLoaded = true;
     nextOptionsRefresh = Date.now() + 5000;

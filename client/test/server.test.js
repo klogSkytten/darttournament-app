@@ -119,6 +119,7 @@ test('registration refresh synchronizes entries without losing the form and keep
   elements.teamMode.handlers.change();
   assert.ok(!elements.participantChoice.options.some((option) => option.value === 'ada'));
   assert.ok(elements.joinTeam.options.some((option) => option.value === 'ada'));
+  assert.equal(elements.joinTeam.options.find((option) => option.value === 'ada').text, 'Ada Test');
   elements.participantChoice.value = 'bea';
   data = { persons: [ada, { ...bea, registered: true }], entries: [] };
   now = 5000;
