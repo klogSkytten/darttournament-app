@@ -345,11 +345,54 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
           ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS tournament_match_game_states (
+        match_id UUID PRIMARY KEY,
+        tournament_id UUID NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+        status TEXT NOT NULL DEFAULT 'ready'
+          CHECK (status IN ('ready', 'awaiting_bull_off', 'playing', 'awaiting_confirmation', 'completed')),
+        setup JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(setup) = 'object'),
+        snapshot JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(snapshot) = 'object'),
+        winner_tournament_entry_id UUID,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        FOREIGN KEY (match_id, tournament_id)
+          REFERENCES tournament_matches (id, tournament_id)
+          ON DELETE CASCADE,
+        FOREIGN KEY (match_id, winner_tournament_entry_id)
+          REFERENCES tournament_match_participants (match_id, tournament_entry_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS tournament_match_visits (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        match_id UUID NOT NULL REFERENCES tournament_matches(id) ON DELETE CASCADE,
+        turn_number INTEGER NOT NULL CHECK (turn_number > 0),
+        set_number SMALLINT NOT NULL CHECK (set_number > 0),
+        leg_number SMALLINT NOT NULL CHECK (leg_number > 0),
+        tournament_entry_id UUID NOT NULL,
+        person_id UUID NOT NULL REFERENCES persons(id) ON DELETE RESTRICT,
+        darts JSONB NOT NULL CHECK (jsonb_typeof(darts) = 'array'),
+        start_score SMALLINT NOT NULL CHECK (start_score >= 0),
+        end_score SMALLINT NOT NULL CHECK (end_score >= 0),
+        awarded_points SMALLINT NOT NULL CHECK (awarded_points >= 0),
+        darts_thrown SMALLINT NOT NULL CHECK (darts_thrown BETWEEN 1 AND 3),
+        was_bust BOOLEAN NOT NULL DEFAULT false,
+        checkout BOOLEAN NOT NULL DEFAULT false,
+        checkout_attempts SMALLINT NOT NULL DEFAULT 0 CHECK (checkout_attempts >= 0),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        UNIQUE (match_id, turn_number),
+        FOREIGN KEY (match_id, tournament_entry_id)
+          REFERENCES tournament_match_participants (match_id, tournament_entry_id)
+          ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS tournament_board_clients (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         tournament_id UUID NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
         client_secret_hash TEXT,
         board_number INTEGER CHECK (board_number > 0),
+        active_session_id UUID,
         last_heartbeat_at TIMESTAMPTZ,
         reservation_expires_at TIMESTAMPTZ,
         revoked_at TIMESTAMPTZ,
@@ -361,6 +404,9 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
 
       ALTER TABLE tournament_board_clients
         ADD COLUMN IF NOT EXISTS token_expires_at TIMESTAMPTZ;
+
+      ALTER TABLE tournament_board_clients
+        ADD COLUMN IF NOT EXISTS active_session_id UUID;
 
       UPDATE tournament_board_clients
       SET token_expires_at = created_at + interval '24 hours'

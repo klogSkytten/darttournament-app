@@ -28,7 +28,7 @@
       </div>
     </header>
     <main>
-      <section class="surface-inset tournament-card" aria-live="polite">
+      <section class="surface-inset tournament-card" id="tournamentCard" aria-live="polite">
         <img class="tournament-logo" src="/client/logo-icon.svg?v=2" alt="" aria-hidden="true">
         <div class="tournament-details">
           <h1 id="heading">Turnier wird geladen</h1>
@@ -73,10 +73,20 @@
         </div>
       </section>
       <section id="gameMode" hidden>
-        <div class="surface-inset form-section">
-          <h2 id="matchListHeading">Deine Spiele</h2>
+        <div id="matchListView" class="surface-inset form-section">
+          <h2>Deine Spiele</h2>
           <div id="matchList" aria-live="polite"></div>
         </div>
+        <section id="gameView" class="game-view" hidden aria-live="polite">
+          <button class="button button-secondary game-back" id="backToMatches" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12h.01"></path><path d="M3 18h.01"></path><path d="M3 6h.01"></path>
+              <path d="M8 12h13"></path><path d="M8 18h13"></path><path d="M8 6h13"></path>
+            </svg>
+            Zur Spielliste
+          </button>
+          <div id="gameContent"></div>
+        </section>
       </section>
     </main>
     <footer class="bottombar">

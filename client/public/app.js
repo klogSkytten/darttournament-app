@@ -1,4 +1,5 @@
 const boardLabel = document.getElementById('boardLabel');
+const tournamentCard = document.getElementById('tournamentCard');
 const heading = document.getElementById('heading');
 const message = document.getElementById('message');
 const retryButton = document.getElementById('retry');
@@ -18,8 +19,11 @@ const teamFields = document.getElementById('teamFields');
 const entryCount = document.getElementById('entryCount');
 const entriesList = document.getElementById('entriesList');
 const gameMode = document.getElementById('gameMode');
-const matchListHeading = document.getElementById('matchListHeading');
+const matchListView = document.getElementById('matchListView');
 const matchList = document.getElementById('matchList');
+const gameView = document.getElementById('gameView');
+const gameContent = document.getElementById('gameContent');
+const backToMatches = document.getElementById('backToMatches');
 const tournamentDate = document.getElementById('tournamentDate');
 const tournamentStatus = document.getElementById('tournamentStatus');
 
@@ -35,6 +39,50 @@ let nextOptionsRefresh = 0;
 let submitting = false;
 let connectionFailed = false;
 let nextMatchRefresh = 0;
+let nextGameRefresh = 0;
+let currentMatchId = null;
+let currentMatch = null;
+let currentGame = null;
+let currentDraft = [];
+let selectedMultiplier = 1;
+let correctionTurn = null;
+let selectedCorrectionDart = 0;
+let correctionStartScore = null;
+let correctionOpened = false;
+let pendingVisit = null;
+let gameBusy = false;
+let selectedBullWinnerEntryId = null;
+let selectedFirstThrowers = {};
+let gameError = '';
+let gameErrorCode = '';
+let autoResumeGame = true;
+
+function makeSessionId() {
+  const bytes = new Uint8Array(16);
+  if (window.crypto?.getRandomValues) window.crypto.getRandomValues(bytes);
+  else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+const clientSessionId = makeSessionId();
+let claimSessionPending = true;
+
+function storedGameId() {
+  try { return window.sessionStorage?.getItem('dart-client-open-match') || null; }
+  catch { return null; }
+}
+
+function storeGameId(matchId) {
+  try {
+    if (matchId) window.sessionStorage?.setItem('dart-client-open-match', matchId);
+    else window.sessionStorage?.removeItem('dart-client-open-match');
+  } catch (error) {
+    console.error('Could not persist the open client game:', error);
+  }
+}
 
 function setAssignedBoard(board) {
   assignedBoard = board;
@@ -120,39 +168,21 @@ function renderMatches(matches) {
     matchList.textContent = 'Diesem Dartboard sind derzeit keine Spiele zugewiesen.';
     return;
   }
-  const ruleLabels = {
-    single_in: 'Single In',
-    double_in: 'Double In',
-    master_in: 'Master In',
-    single_out: 'Single Out',
-    double_out: 'Double Out',
-    master_out: 'Master Out',
-    no_bullout: 'Kein Bull-Off',
-    classic: 'Klassisches Bull-Off',
-    pdc: 'PDC-Bull-Off'
-  };
   matchList.innerHTML = `<div class="match-list">${matches.map((match) => {
     const participants = match.participants || [];
     const first = participants.find((participant) => participant.slot === 1);
     const second = participants.find((participant) => participant.slot === 2);
-    const rules = match.rules;
-    const format = rules
-      ? `X01 ${rules.startingScore} · ${rules.setsToWin > 1
-        ? `Sets: First to ${rules.setsToWin} · Legs: First to ${rules.legsToWin}`
-        : `Legs: First to ${rules.legsToWin}`} · ${ruleLabels[rules.startRule]} · ${ruleLabels[rules.checkoutRule]} · ${ruleLabels[rules.bullOutRule]}`
-      : 'Regeln werden geladen.';
     const score = (participant) => participant
-      ? `<span class="match-card-score">Sets ${participant.setsWon} · Legs ${participant.legsWon}</span>`
-      : '';
-    return `<article class="match-card">
-      <div class="match-card-header"><span class="match-card-title">Spiel ${match.matchNumber} · ${escapeHtml(match.phaseName)}</span>${match.status === 'in_progress' ? '<span class="match-card-status">Läuft</span>' : ''}</div>
-      <div class="match-card-participants">
-        <strong>${escapeHtml(first?.name || 'Teilnehmer 1')}${score(first)}</strong>
-        <span>vs.</span>
-        <strong>${escapeHtml(second?.name || 'Teilnehmer 2')}${score(second)}</strong>
-      </div>
-      <p class="match-card-rules">${escapeHtml(format)}</p>
-    </article>`;
+      ? { sets: participant.setsWon || 0, legs: participant.legsWon || 0 }
+      : { sets: 0, legs: 0 };
+    const firstScore = score(first);
+    const secondScore = score(second);
+    const scoreText = `S ${firstScore.sets} : ${secondScore.sets} · L ${firstScore.legs} : ${secondScore.legs}`;
+    return `<button type="button" class="match-card${match.status === 'in_progress' ? ' is-running' : ''}" data-match-id="${escapeHtml(match.id)}" aria-label="Spiel öffnen: ${escapeHtml(first?.name || 'Teilnehmer 1')} gegen ${escapeHtml(second?.name || 'Teilnehmer 2')}">
+      <strong>${escapeHtml(first?.name || 'Teilnehmer 1')}</strong>
+      <span class="match-card-center"><span>vs.</span><span class="match-card-score">${scoreText}</span></span>
+      <strong>${escapeHtml(second?.name || 'Teilnehmer 2')}</strong>
+    </button>`;
   }).join('')}</div>`;
 }
 
@@ -162,13 +192,546 @@ async function loadAssignedMatches() {
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || 'Die Spiele konnten nicht geladen werden.');
     if (!Array.isArray(result.data?.matches)) throw new Error('Die Spielliste hat ein ungültiges Format.');
-    matchListHeading.textContent = `Spiele · Dartboard ${result.data.boardNumber}`;
     renderMatches(result.data.matches);
+    if (currentMatchId && currentDraft.length === 0 && !gameBusy && Date.now() >= nextGameRefresh) {
+      await refreshCurrentGame();
+    } else if (!currentMatchId && autoResumeGame) {
+      const resumeId = storedGameId();
+      const resumeMatch = result.data.matches.find((match) => match.id === resumeId)
+        || result.data.matches.find((match) => match.status === 'in_progress');
+      if (resumeMatch) await openGame(resumeMatch.id);
+    }
   } catch (error) {
     matchList.textContent = error.message || 'Die Spiele konnten nicht geladen werden.';
     console.error('Could not load client matches:', error);
   } finally {
     nextMatchRefresh = Date.now() + 2000;
+  }
+}
+
+matchList.addEventListener('click', (event) => {
+  const button = event.target.closest?.('[data-match-id]');
+  if (button) void openGame(button.dataset.matchId);
+});
+
+backToMatches.addEventListener('click', () => {
+  closeGameView();
+});
+
+function requestHeaders() {
+  return { 'Content-Type': 'application/json', 'X-Client-Session': clientSessionId };
+}
+
+async function requestGame(url, method = 'GET', body) {
+  const response = await fetch(url, {
+    method,
+    cache: 'no-store',
+    headers: requestHeaders(),
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  const result = await response.json();
+  if (!response.ok) {
+    const error = new Error(result.detail || 'Das Spiel konnte nicht geladen werden.');
+    error.code = result.code;
+    throw error;
+  }
+  return result.data;
+}
+
+function setGameError(error) {
+  gameError = error.message || 'Die Spielaktion ist fehlgeschlagen.';
+  gameErrorCode = error.code || '';
+  if (error.code === 'CLIENT_SESSION_REPLACED') {
+    assignmentLost = true;
+    retryButton.hidden = false;
+    message.textContent = gameError;
+  }
+}
+
+function partyName(party) {
+  return party.name || party.members.map((member) => member.nickname
+    ? `${member.name} (${member.nickname})` : member.name).join(' & ');
+}
+
+function renderGameInfo(rules) {
+  const matchFormat = `First to ${rules.legsToWin} Legs${rules.setsToWin > 1 ? ` · First to ${rules.setsToWin} Sets` : ''}`;
+  const gameRules = `${ruleLabel(rules.startRule)} · ${ruleLabel(rules.checkoutRule)}`;
+  return `<section class="game-panel game-info">
+    <h1 class="game-start-score">${rules.startingScore}</h1>
+    <div class="game-rule-details"><p>${escapeHtml(matchFormat)}</p><p>${escapeHtml(gameRules)}</p></div>
+  </section>`;
+}
+
+function ruleLabel(rule) {
+  return ({
+    single_in: 'Single-In',
+    double_in: 'Double-In',
+    master_in: 'Master-In',
+    single_out: 'Single-Out',
+    double_out: 'Double-Out',
+    master_out: 'Master-Out',
+    no_bullout: 'Kein Bull-Off',
+    classic: 'Klassisches Bull-Off',
+    pdc: 'PDC-Bull-Off'
+  })[rule] || rule;
+}
+
+function displayDart(dart) {
+  if (dart.kind === 'bouncer') return 'Bouncer';
+  if (dart.kind === 'bull') return dart.multiplier === 2 ? 'DBULL' : 'SBULL';
+  if (dart.value === 0) return 'S0';
+  return `${dart.multiplier === 1 ? 'S' : dart.multiplier === 2 ? 'D' : 'T'}${dart.value}`;
+}
+
+function dartPoints(dart) {
+  if (dart.kind === 'bouncer') return 0;
+  if (dart.kind === 'bull') return dart.multiplier === 2 ? 50 : 25;
+  return dart.value * dart.multiplier;
+}
+
+function opensIn(dart, rule) {
+  if (rule === 'single_in') return dart.kind !== 'bouncer';
+  if (dart.kind === 'bull') return rule === 'master_in' || dart.multiplier === 2;
+  if (dart.kind !== 'number') return false;
+  return dart.multiplier === 2 || (rule === 'master_in' && dart.multiplier === 3);
+}
+
+function legalOut(dart, rule) {
+  if (dart.kind === 'bouncer') return false;
+  if (rule === 'single_out') return true;
+  if (dart.kind === 'bull') return rule === 'master_out' || dart.multiplier === 2;
+  return dart.multiplier === 2 || (rule === 'master_out' && dart.multiplier === 3);
+}
+
+function inspectDarts(darts, startScore, startOpened) {
+  let score = startScore;
+  let opened = startOpened;
+  for (let index = 0; index < darts.length; index += 1) {
+    const dart = darts[index];
+    if (!opened && opensIn(dart, currentMatch.rules.startRule)) opened = true;
+    if (!opened) continue;
+    const next = score - dartPoints(dart);
+    if (next === 0) return {
+      status: legalOut(dart, currentMatch.rules.checkoutRule) ? 'checkout' : 'bust',
+      processed: index + 1,
+    };
+    if (next < 0 || (next === 1 && score !== 1 && currentMatch.rules.checkoutRule !== 'single_out')) {
+      return { status: 'bust', processed: index + 1 };
+    }
+    score = next;
+  }
+  return { status: darts.length === 3 ? 'complete' : null, processed: darts.length };
+}
+
+function beginDart(dart) {
+  const configuredNoBullOff = currentGame?.status === 'ready'
+    && currentMatch?.rules.bullOutRule === 'no_bullout'
+    && currentGame.setup?.teamFirstThrowers;
+  if (!currentGame || (currentGame.status !== 'playing' && !configuredNoBullOff) || gameBusy || pendingVisit) return;
+  if (correctionTurn !== null) {
+    if (selectedCorrectionDart < currentDraft.length) currentDraft[selectedCorrectionDart] = dart;
+    else if (currentDraft.length < 3) currentDraft.push(dart);
+    selectedMultiplier = 1;
+    const inspected = inspectDarts(currentDraft, correctionStartScore, correctionOpened);
+    if (inspected.status === 'bust' || inspected.status === 'checkout') {
+      currentDraft = currentDraft.slice(0, inspected.processed);
+    }
+    selectedCorrectionDart = Math.min(
+      selectedCorrectionDart + 1,
+      currentDraft.length < 3 ? currentDraft.length : currentDraft.length - 1,
+    );
+    renderGame();
+    return;
+  }
+  currentDraft.push(dart);
+  selectedMultiplier = 1;
+  const entryId = currentGame.snapshot.currentEntryId;
+  const outcome = inspectDarts(
+    currentDraft,
+    currentGame.snapshot.remainingScores[entryId],
+    currentGame.snapshot.openedEntries[entryId],
+  ).status;
+  renderGame();
+  if (outcome) void submitVisit(currentDraft.slice());
+}
+
+function renderGameSetup() {
+  const match = currentMatch;
+  const rules = match.rules;
+  const parties = match.parties;
+  if (!selectedBullWinnerEntryId) selectedBullWinnerEntryId = parties[0].id;
+  for (const party of parties) {
+    if (!selectedFirstThrowers[party.id]) selectedFirstThrowers[party.id] = party.members[0]?.id;
+  }
+  const teamSelect = (party) => party.members.length > 1
+    ? `<label class="game-setup-party">Anfangswerfer: ${escapeHtml(partyName(party))}
+        <select data-first-thrower="${escapeHtml(party.id)}">${party.members.map((member) =>
+          `<option value="${escapeHtml(member.id)}"${selectedFirstThrowers[party.id] === member.id ? ' selected' : ''}>${escapeHtml(member.nickname || member.name)}</option>`
+        ).join('')}</select>
+      </label>`
+    : '';
+  const bullOffHint = rules.bullOutRule === 'classic'
+    ? 'Wurf auf das Bullseye. Wer näher dran ist, fängt an.'
+    : rules.bullOutRule === 'pdc'
+      ? 'Wurf auf das Bullseye. Es muss das Bullseye oder Single Bull getroffen werden. Das höhere Feld fängt an.'
+      : '';
+  const bullChoice = rules.bullOutRule === 'no_bullout' ? '' : `
+    <div class="game-panel">
+      <h3>Bull-Off: Wer hat gewonnen?</h3>
+      <p>Wähle die Partei, die das Bull-Off gewonnen hat.</p>
+      <div class="game-bull-options">${parties.map((party) =>
+        `<button type="button" class="button ${selectedBullWinnerEntryId === party.id ? 'button-primary' : 'button-secondary'}" data-action="bull-winner" data-entry-id="${escapeHtml(party.id)}">${escapeHtml(partyName(party))}</button>`
+      ).join('')}</div>
+    </div>`;
+  gameContent.innerHTML = `
+    ${renderGameInfo(rules)}
+    <section class="game-panel game-setup-parties">
+      <h2>Wer wirft zuerst?</h2>
+      ${bullOffHint ? `<p class="game-setup-hint">${escapeHtml(bullOffHint)}</p>` : ''}
+      <div class="game-setup-entries">${parties.map((party) =>
+        `<div class="game-setup-entry"><strong>${escapeHtml(partyName(party))}</strong>${teamSelect(party)}</div>`
+      ).join('')}</div>
+    </section>
+    ${bullChoice}
+    <div class="game-actions game-start-actions"><button type="button" class="button button-primary" data-action="start-game"${gameBusy ? ' disabled' : ''}>Spiel starten</button></div>
+    ${gameError ? `<p class="game-notice" role="alert">${escapeHtml(gameError)}</p>` : ''}`;
+}
+
+function renderGame() {
+  if (!currentGame || !currentMatch) return;
+  const configuredNoBullOff = currentGame.status === 'ready'
+    && currentMatch.rules.bullOutRule === 'no_bullout'
+    && currentGame.setup?.teamFirstThrowers;
+  if (currentGame.status === 'ready' && !configuredNoBullOff) {
+    renderGameSetup();
+    return;
+  }
+  const snapshot = currentGame.snapshot;
+  const parties = currentMatch.parties;
+  const currentEntryId = snapshot.currentEntryId;
+  const currentParty = parties.find((party) => party.id === currentEntryId);
+  const currentMember = currentParty?.members.find((member) => member.id === snapshot.currentPlayerId);
+  const winnerParty = parties.find((party) => party.id === currentGame.winnerEntryId);
+  const scoreboard = parties.map((party) => `
+    <div class="game-score${party.id === currentEntryId ? ' is-current' : ''}">
+      <strong>${escapeHtml(partyName(party))}</strong>
+      <span>${snapshot.setsWon[party.id]} Sets · ${snapshot.legsWon[party.id]} Legs</span>
+      <strong>${snapshot.remainingScores[party.id]}</strong>
+      ${party.id === currentEntryId ? `<span>Am Zug${currentMember ? `: ${escapeHtml(currentMember.nickname || currentMember.name)}` : ''}</span>` : ''}
+    </div>`).join('');
+  const stats = currentGame.statistics.map((partyStats) => {
+    const party = parties.find((candidate) => candidate.id === partyStats.tournamentEntryId);
+    const formatStat = (value) => value === null ? '–' : Number(value).toFixed(2);
+    const memberRows = partyStats.members.length > 1 ? partyStats.members.map((member) => `
+      <div class="game-stat-row"><strong>${escapeHtml(member.name)}</strong><span>${formatStat(member.average)} Avg</span><span>${member.darts} Darts</span></div>`
+    ).join('') : '';
+    return `<div><div class="game-stat-row"><strong>${escapeHtml(partyName(party))}</strong><span>${formatStat(partyStats.average)} Avg</span><span>${partyStats.checkoutRate === null ? '–' : `${formatStat(partyStats.checkoutRate)}%`}</span></div>${memberRows}</div>`;
+  }).join('');
+  const history = currentGame.lastVisits.map((visit) => {
+    const party = parties.find((candidate) => candidate.id === visit.tournamentEntryId);
+    const player = party?.members.find((member) => member.id === visit.playerId);
+    const label = party?.members.length > 1 ? `${partyName(party)} · ${player?.nickname || player?.name || ''}` : partyName(party);
+    return `<button type="button" data-action="correct-visit" data-turn="${visit.turnNumber}">
+      <span>${escapeHtml(label)} · ${visit.darts.map(displayDart).join(' ')}</span>
+      <strong>${visit.wasBust ? 'Bust' : `Rest ${visit.endScore}`}</strong>
+    </button>`;
+  }).join('');
+  const correctionLabel = correctionTurn === null ? '' : '<p class="game-notice">Korrekturmodus: Dart auswählen und ersetzen, dann bestätigen.</p>';
+  const correctionOutcome = correctionTurn === null ? null
+    : inspectDarts(currentDraft, correctionStartScore, correctionOpened).status;
+  const canSaveCorrection = correctionTurn !== null
+    && (currentDraft.length === 3 || correctionOutcome === 'bust' || correctionOutcome === 'checkout');
+  const draft = currentDraft.map((dart, index) =>
+    `<button type="button" class="game-dart${correctionTurn !== null && index === selectedCorrectionDart ? ' is-selected' : ''}" data-action="select-dart" data-index="${index}">${escapeHtml(displayDart(dart))}</button>`
+  ).join('') + (correctionTurn !== null && currentDraft.length < 3
+    ? `<button type="button" class="game-dart${selectedCorrectionDart === currentDraft.length ? ' is-selected' : ''}" data-action="add-dart">+ Dart</button>`
+    : '');
+  const input = currentGame.status === 'playing' || configuredNoBullOff || correctionTurn !== null ? `
+    <section class="game-panel">
+      <h2>${correctionTurn === null ? 'Aufnahme' : `Aufnahme ${correctionTurn} korrigieren`}</h2>
+      ${correctionLabel}
+      <div class="game-darts">${draft || '<span class="muted">Dart auswählen</span>'}</div>
+      <div class="game-multipliers">${[1, 2, 3].map((value) =>
+        `<button type="button" class="button ${selectedMultiplier === value ? 'button-primary' : 'button-secondary'}" data-action="multiplier" data-value="${value}">${value === 1 ? 'Single' : value === 2 ? 'Double' : 'Triple'}</button>`
+      ).join('')}</div>
+      <div class="game-keypad">${Array.from({ length: 20 }, (_, index) => index + 1).map((value) =>
+        `<button type="button" class="game-key" data-action="number" data-value="${value}"${gameBusy || pendingVisit ? ' disabled' : ''}>${value}</button>`
+      ).join('')}
+      </div>
+      <div class="game-controls">
+        <button type="button" class="game-key" data-action="number" data-value="0"${selectedMultiplier !== 1 || gameBusy || pendingVisit ? ' disabled' : ''}>0</button>
+        <button type="button" class="game-key" data-action="bull"${selectedMultiplier === 3 || gameBusy || pendingVisit ? ' disabled' : ''}>BULL</button>
+        <button type="button" class="game-key" data-action="bouncer"${gameBusy || pendingVisit ? ' disabled' : ''}>Bouncer</button>
+      </div>
+      ${correctionTurn !== null ? `<div class="game-actions"><button type="button" class="button button-secondary" data-action="cancel-correction"${pendingVisit ? ' disabled' : ''}>Abbrechen</button><button type="button" class="button button-primary" data-action="save-correction"${gameBusy || pendingVisit || !canSaveCorrection ? ' disabled' : ''}>Korrektur bestätigen</button></div>` : ''}
+    </section>` : '';
+  const result = currentGame.status === 'awaiting_confirmation' && correctionTurn === null ? `
+    <section class="game-panel">
+      <h2>Spiel beendet</h2>
+      <p class="game-result">${escapeHtml(partyName(winnerParty))} hat gewonnen.</p>
+      <div class="game-actions"><button type="button" class="button button-secondary" data-action="continue-correction">Korrektur</button><button type="button" class="button button-primary" data-action="complete-game"${gameBusy ? ' disabled' : ''}>Abschließen</button></div>
+    </section>` : '';
+  const bullCorrection = currentGame.status === 'playing' && !currentGame.visits.length
+    && currentMatch.rules.bullOutRule !== 'no_bullout' ? `
+      <section class="game-panel"><h3>Bull-Off-Ergebnis</h3><div class="game-bull-options">${parties.map((party) =>
+        `<button type="button" class="button ${currentGame.setup.bullOffWinnerEntryId === party.id ? 'button-primary' : 'button-secondary'}" data-action="correct-bull" data-entry-id="${escapeHtml(party.id)}">${escapeHtml(partyName(party))}</button>`
+      ).join('')}</div></section>` : '';
+  const pending = pendingVisit ? `
+    <section class="game-panel">
+      <p class="game-notice" role="alert">${escapeHtml(gameError || 'Aufnahme noch nicht bestätigt.')}</p>
+      <div class="game-darts">${pendingVisit.darts.map((dart) => `<span class="game-dart">${escapeHtml(displayDart(dart))}</span>`).join('')}</div>
+      ${gameErrorCode === 'GAME_REVISION_CONFLICT'
+        ? '<button type="button" class="button button-primary" data-action="refresh-game">Spielstand aktualisieren</button>'
+        : `<button type="button" class="button button-primary" data-action="retry-visit"${gameBusy ? ' disabled' : ''}>Erneut übertragen</button>`}
+      <button type="button" class="button button-secondary" data-action="discard-pending">Aufnahme verwerfen</button>
+    </section>` : '';
+  gameContent.innerHTML = `
+    ${renderGameInfo(currentMatch.rules)}
+    <section class="game-scoreboard">${scoreboard}</section>
+    ${input}
+    ${result}
+    ${pending}
+    ${bullCorrection}
+    <section class="game-panel"><h2>Statistik</h2><div class="game-statistics">${stats}</div></section>
+    <section class="game-panel"><h2>Letzte Aufnahmen</h2><div class="game-history">${history || '<span class="muted">Noch keine Aufnahmen</span>'}</div></section>
+    ${gameError && !pendingVisit ? `<p class="game-notice" role="alert">${escapeHtml(gameError)}</p>` : ''}`;
+}
+
+async function openGame(matchId) {
+  currentMatchId = matchId;
+  storeGameId(matchId);
+  autoResumeGame = false;
+  currentDraft = [];
+  pendingVisit = null;
+  correctionTurn = null;
+  correctionStartScore = null;
+  correctionOpened = false;
+  gameError = '';
+  gameErrorCode = '';
+  tournamentCard.hidden = true;
+  matchListView.hidden = true;
+  gameView.hidden = false;
+  gameContent.textContent = 'Spiel wird geladen …';
+  try {
+    const payload = await requestGame(`/api/client/matches/${encodeURIComponent(matchId)}/game`);
+    currentMatch = payload.match;
+    currentGame = payload.game;
+    selectedFirstThrowers = { ...(currentGame.setup?.teamFirstThrowers || {}) };
+    selectedBullWinnerEntryId = currentGame.setup?.bullOffWinnerEntryId || currentMatch.parties[0].id;
+    renderGame();
+  } catch (error) {
+    setGameError(error);
+    gameContent.textContent = gameError;
+    console.error('Could not open client game:', error);
+  }
+}
+
+function closeGameView() {
+  currentMatchId = null;
+  currentMatch = null;
+  currentGame = null;
+  currentDraft = [];
+  pendingVisit = null;
+  correctionTurn = null;
+  correctionStartScore = null;
+  correctionOpened = false;
+  autoResumeGame = false;
+  storeGameId(null);
+  tournamentCard.hidden = false;
+  gameView.hidden = true;
+  matchListView.hidden = false;
+}
+
+async function refreshCurrentGame(force = false) {
+  if (!currentMatchId || gameBusy || (!force && (currentDraft.length || correctionTurn !== null || pendingVisit))) return;
+  try {
+    const payload = await requestGame(`/api/client/matches/${encodeURIComponent(currentMatchId)}/game`);
+    if (payload.game.revision !== currentGame?.revision || payload.game.status !== currentGame?.status) {
+      currentMatch = payload.match;
+      currentGame = payload.game;
+    }
+    gameErrorCode = '';
+    gameError = pendingVisit
+      ? 'Spielstand aktualisiert. Prüfe die Aufnahme, bevor du sie erneut überträgst.'
+      : '';
+    renderGame();
+  } catch (error) {
+    setGameError(error);
+    if (error.code === 'MATCH_NOT_FOUND' || error.code === 'MATCH_NOT_ACTIVE') closeGameView();
+    else renderGame();
+  } finally {
+    nextGameRefresh = Date.now() + 2000;
+  }
+}
+
+async function submitVisit(darts, turnNumber = null) {
+  if (gameBusy || !currentGame) return;
+  pendingVisit = { darts: darts.slice(), turnNumber };
+  gameBusy = true;
+  gameError = '';
+  renderGame();
+  const url = turnNumber === null
+    ? `/api/client/matches/${encodeURIComponent(currentMatchId)}/visits`
+    : `/api/client/matches/${encodeURIComponent(currentMatchId)}/visits/${turnNumber}`;
+  try {
+    const payload = await requestGame(url, turnNumber === null ? 'POST' : 'PUT', {
+      expectedRevision: currentGame.revision,
+      darts
+    });
+    currentMatch = payload.match;
+    currentGame = payload.game;
+    currentDraft = [];
+    pendingVisit = null;
+    correctionTurn = null;
+    correctionStartScore = null;
+    correctionOpened = false;
+    selectedCorrectionDart = 0;
+    gameError = '';
+    gameErrorCode = '';
+  } catch (error) {
+    setGameError(error);
+    console.error('Could not save client visit:', error);
+  } finally {
+    gameBusy = false;
+    nextGameRefresh = Date.now() + 2000;
+    renderGame();
+  }
+}
+
+async function startGame() {
+  if (gameBusy || !currentGame) return;
+  gameBusy = true;
+  gameError = '';
+  renderGame();
+  try {
+    const payload = await requestGame(`/api/client/matches/${encodeURIComponent(currentMatchId)}/start`, 'PUT', {
+      expectedRevision: currentGame.revision,
+      teamFirstThrowers: selectedFirstThrowers,
+      bullOffWinnerEntryId: currentMatch.rules.bullOutRule === 'no_bullout' ? null : selectedBullWinnerEntryId
+    });
+    currentMatch = payload.match;
+    currentGame = payload.game;
+    gameErrorCode = '';
+  } catch (error) {
+    setGameError(error);
+  } finally {
+    gameBusy = false;
+    renderGame();
+  }
+}
+
+async function completeGame() {
+  if (gameBusy || !currentGame) return;
+  gameBusy = true;
+  gameError = '';
+  renderGame();
+  try {
+    await requestGame(`/api/client/matches/${encodeURIComponent(currentMatchId)}/complete`, 'POST', {
+      expectedRevision: currentGame.revision
+    });
+    closeGameView();
+    await loadAssignedMatches();
+  } catch (error) {
+    setGameError(error);
+    renderGame();
+  } finally {
+    gameBusy = false;
+  }
+}
+
+gameContent.addEventListener('click', (event) => {
+  const button = event.target.closest?.('[data-action]');
+  if (!button) return;
+  const { action, value, entryId, turn, index } = button.dataset;
+  if (action === 'start-game') void startGame();
+  else if (action === 'bull-winner') {
+    selectedBullWinnerEntryId = entryId;
+    renderGame();
+  } else if (action === 'multiplier') {
+    selectedMultiplier = Number(value);
+    renderGame();
+  } else if (action === 'number') {
+    beginDart({ kind: 'number', value: Number(value), multiplier: selectedMultiplier });
+  } else if (action === 'bull') {
+    beginDart({ kind: 'bull', multiplier: selectedMultiplier === 2 ? 2 : 1 });
+  } else if (action === 'bouncer') {
+    beginDart({ kind: 'bouncer' });
+  } else if (action === 'select-dart') {
+    selectedCorrectionDart = Number(index);
+    renderGame();
+  } else if (action === 'add-dart') {
+    selectedCorrectionDart = currentDraft.length;
+    renderGame();
+  } else if (action === 'correct-visit') {
+    const visit = currentGame.visits.find((candidate) => candidate.turnNumber === Number(turn));
+    if (visit) {
+      correctionTurn = visit.turnNumber;
+      currentDraft = visit.darts.map((dart) => ({ ...dart }));
+      correctionStartScore = visit.startScore;
+      correctionOpened = visit.openedAtStart;
+      selectedCorrectionDart = 0;
+      gameError = '';
+      renderGame();
+    }
+  } else if (action === 'save-correction') {
+    void submitVisit(currentDraft.slice(), correctionTurn);
+  } else if (action === 'cancel-correction') {
+    correctionTurn = null;
+    currentDraft = [];
+    correctionStartScore = null;
+    correctionOpened = false;
+    gameError = '';
+    renderGame();
+  } else if (action === 'retry-visit' && pendingVisit) {
+    void submitVisit(pendingVisit.darts, pendingVisit.turnNumber);
+  } else if (action === 'refresh-game') {
+    void refreshCurrentGame(true);
+  } else if (action === 'discard-pending') {
+    pendingVisit = null;
+    currentDraft = [];
+    correctionTurn = null;
+    correctionStartScore = null;
+    correctionOpened = false;
+    gameError = '';
+    gameErrorCode = '';
+    renderGame();
+  } else if (action === 'continue-correction') {
+    const lastVisit = currentGame.visits[currentGame.visits.length - 1];
+    if (lastVisit) {
+      correctionTurn = lastVisit.turnNumber;
+      currentDraft = lastVisit.darts.map((dart) => ({ ...dart }));
+      correctionStartScore = lastVisit.startScore;
+      correctionOpened = lastVisit.openedAtStart;
+      selectedCorrectionDart = 0;
+    }
+    renderGame();
+  } else if (action === 'complete-game') void completeGame();
+  else if (action === 'correct-bull') void correctBullOff(entryId);
+});
+
+gameContent.addEventListener('change', (event) => {
+  const select = event.target.closest?.('[data-first-thrower]');
+  if (select) {
+    selectedFirstThrowers[select.dataset.firstThrower] = select.value;
+  }
+});
+
+async function correctBullOff(winnerEntryId) {
+  if (gameBusy || !currentGame) return;
+  gameBusy = true;
+  gameError = '';
+  try {
+    const payload = await requestGame(`/api/client/matches/${encodeURIComponent(currentMatchId)}/bull-off`, 'PUT', {
+      expectedRevision: currentGame.revision,
+      bullOffWinnerEntryId: winnerEntryId
+    });
+    currentMatch = payload.match;
+    currentGame = payload.game;
+  } catch (error) {
+    setGameError(error);
+  } finally {
+    gameBusy = false;
+    renderGame();
   }
 }
 
@@ -308,6 +871,7 @@ async function refreshHealth() {
 retryButton.addEventListener('click', () => {
   assignmentLost = false;
   retryRequested = true;
+  claimSessionPending = true;
   nextHeartbeat = 0;
   retryButton.hidden = true;
 });
@@ -325,6 +889,7 @@ async function updateTournament() {
     updateTournamentDetails(result.data);
     if (!result.data) {
       if (tournamentId !== null) resetRegistration();
+      if (currentMatchId) closeGameView();
       tournamentId = null;
       setAssignedBoard(null);
       registration.hidden = true;
@@ -337,6 +902,7 @@ async function updateTournament() {
     } else {
       if (tournamentId !== result.data.id) {
         resetRegistration();
+        if (currentMatchId) closeGameView();
         registration.hidden = true;
         gameMode.hidden = true;
         matchList.textContent = '';
@@ -356,13 +922,20 @@ async function updateTournament() {
         const sessionResponse = await fetch('/api/client/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ retry: retryRequested })
+          body: JSON.stringify({
+            retry: retryRequested,
+            sessionId: clientSessionId,
+            claimSession: claimSessionPending
+          })
         });
         const session = await sessionResponse.json();
         retryRequested = false;
         nextHeartbeat = Date.now() + 15000;
         if (!sessionResponse.ok) {
           if (session.code === 'BOARD_ASSIGNMENT_LOST') {
+            assignmentLost = true;
+            retryButton.hidden = false;
+          } else if (session.code === 'CLIENT_SESSION_REPLACED') {
             assignmentLost = true;
             retryButton.hidden = false;
           } else if (session.code !== 'NO_BOARD_AVAILABLE') {
@@ -374,6 +947,7 @@ async function updateTournament() {
           heading.textContent = result.data.name;
           message.textContent = session.detail;
         } else if (session.data && session.data.tournament.id === tournamentId) {
+          claimSessionPending = false;
           setAssignedBoard(session.data.boardNumber);
           heading.textContent = session.data.tournament.name;
           message.textContent = '';

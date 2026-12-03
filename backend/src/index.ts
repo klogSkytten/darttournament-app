@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { bootstrapDatabase, cleanupLocalData, database, resetDatabase } from './database.js';
 import { parseGeneralSettings } from './settings.js';
 import { clientRouter, lockClientTournament, problem } from './clients.js';
+import { clientGameRouter } from './client-game.js';
 
 const app = express();
 
@@ -284,6 +285,7 @@ function isTournamentDraw(value: unknown, tournamentEntryIds: string[]): value i
 app.use('/api/tournaments/:id/start', express.json({ limit: '32mb' }));
 app.use(express.json());
 app.use(clientRouter);
+app.use(clientGameRouter);
 
 app.get('/api/settings', async (_req, res) => {
   try {

@@ -9,11 +9,12 @@ const vm = require('node:vm');
 
 function makeElements() {
   const ids = [
-    'boardLabel', 'heading', 'message', 'retry', 'registration', 'registrationForm',
+    'boardLabel', 'tournamentCard', 'heading', 'message', 'retry', 'registration', 'registrationForm',
     'participantChoice', 'joinTeam', 'newPersonFields', 'firstName', 'lastName',
     'nickname', 'gender', 'registerParticipant', 'registrationStatus',
     'teamMode', 'teamFields', 'entryCount', 'entriesList', 'tournamentDate',
-    'tournamentStatus', 'gameMode', 'matchListHeading', 'matchList',
+    'tournamentStatus', 'gameMode', 'matchListView', 'matchList',
+    'gameView', 'gameContent', 'backToMatches',
     'backendHealthStatus', 'databaseHealthStatus',
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, {
@@ -26,6 +27,7 @@ function makeElements() {
     add(option) { this.options.push(option); },
   }]));
   elements.gender.value = 'm';
+  elements.gameView.hidden = true;
   elements.teamMode.checked = false;
   elements.registrationForm.reset = () => {
     for (const id of ['participantChoice', 'joinTeam', 'firstName', 'lastName', 'nickname']) elements[id].value = '';
@@ -205,6 +207,7 @@ test('running tournament displays the assigned board match list', async () => {
   const elements = makeElements();
   const tournament = { id: 'tournament', name: 'Finale', status: 'running' };
   const match = {
+    id: 'match-7',
     matchNumber: 7,
     roundNumber: 1,
     status: 'scheduled',
@@ -239,11 +242,128 @@ test('running tournament displays the assigned board match list', async () => {
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(elements.registration.hidden, true);
   assert.equal(elements.gameMode.hidden, false);
-  assert.equal(elements.matchListHeading.textContent, 'Spiele · Dartboard 2');
-  assert.match(elements.matchList.innerHTML, /Spiel 7 · Gruppenphase/);
-  assert.match(elements.matchList.innerHTML, /X01 501/);
+  assert.equal(elements.matchListView.hidden, false);
+  assert.equal(elements.gameView.hidden, true);
+  assert.match(elements.matchList.innerHTML, /<button[^>]+data-match-id="match-7"/);
+  assert.match(elements.matchList.innerHTML, /S 0 : 0 · L 0 : 0/);
   assert.match(elements.matchList.innerHTML, /&lt;Alex&gt;/);
   assert.doesNotMatch(elements.matchList.innerHTML, /<Alex>/);
+  assert.doesNotMatch(elements.matchList.innerHTML, /Spiel 7|Gruppenphase|X01 501|Double Out/);
+});
+
+test('opening a match starts its game view and submits a complete visit with the active session', async () => {
+  const elements = makeElements();
+  const tournament = { id: 'tournament', name: 'Finale', status: 'running' };
+  const match = {
+    id: 'match-7',
+    status: 'scheduled',
+    rules: {
+      setsToWin: 1, legsToWin: 3, startingScore: 501,
+      startRule: 'single_in', checkoutRule: 'double_out', bullOutRule: 'pdc',
+    },
+    parties: [
+      { id: 'entry-a', slot: 1, name: 'Ada', members: [{ id: 'person-a', name: 'Ada', nickname: null }] },
+      { id: 'entry-b', slot: 2, name: 'Bea', members: [{ id: 'person-b', name: 'Bea', nickname: null }] },
+    ],
+  };
+  const snapshot = {
+    currentSet: 1, currentLeg: 1, currentEntryId: 'entry-a', currentPlayerId: 'person-a',
+    legStartingEntryId: 'entry-a',
+    remainingScores: { 'entry-a': 501, 'entry-b': 501 },
+    openedEntries: { 'entry-a': true, 'entry-b': true },
+    nextTeamPlayerIds: { 'entry-a': 'person-a', 'entry-b': 'person-b' },
+    setsWon: { 'entry-a': 0, 'entry-b': 0 },
+    legsWon: { 'entry-a': 0, 'entry-b': 0 },
+    legsInSet: { 'entry-a': 0, 'entry-b': 0 },
+    winnerEntryId: null, playerStats: {}, lastVisits: {},
+  };
+  const gamePayload = (status, revision) => ({
+    match, game: {
+      status, revision, setup: revision === 0 ? {} : {
+        teamFirstThrowers: { 'entry-a': 'person-a', 'entry-b': 'person-b' },
+        bullOffWinnerEntryId: null,
+      },
+      snapshot, visits: [], lastVisits: [], winnerEntryId: null,
+      statistics: match.parties.map((party) => ({
+        tournamentEntryId: party.id, points: 0, darts: 0, average: null,
+        checkoutAttempts: 0, successfulCheckouts: 0, checkoutRate: null,
+        members: [{ personId: party.members[0].id, name: party.name, points: 0, darts: 0, average: null }],
+      })),
+    }
+  });
+  let game = gamePayload('ready', 0);
+  const requests = [];
+  const context = vm.createContext({
+    document: { getElementById: (id) => elements[id] },
+    window: { setTimeout() {}, setInterval() {} },
+    Date: { now: () => 1 },
+    Option: function Option(text, value) { this.text = text; this.value = value; },
+    fetch: async (url, options = {}) => {
+      if (url === '/api/health') return { ok: true, json: async () => ({ status: 'ok', service: 'backend' }) };
+      if (url === '/api/ready') return { ok: true, json: async () => ({ ok: true, checks: { database: 'ok' } }) };
+      if (url === '/api/client/tournament') return { ok: true, json: async () => ({ ok: true, data: tournament }) };
+      if (url === '/api/client/session') return { ok: true, json: async () => ({
+        ok: true, data: { tournament, boardNumber: 1, activeSessionId: JSON.parse(options.body).sessionId }
+      }) };
+      if (url === '/api/client/matches') return { ok: true, json: async () => ({
+        ok: true, data: { boardNumber: 1, matches: [{
+          id: match.id, status: 'scheduled', participants: [
+            { slot: 1, name: 'Ada', setsWon: 0, legsWon: 0 },
+            { slot: 2, name: 'Bea', setsWon: 0, legsWon: 0 },
+          ]
+        }] }
+      }) };
+      requests.push({ url, options });
+      if (url.endsWith('/game')) return { ok: true, json: async () => ({ ok: true, data: game }) };
+      if (url.endsWith('/start')) {
+        game = gamePayload(match.rules.bullOutRule === 'no_bullout' ? 'ready' : 'playing', 1);
+        return { ok: true, json: async () => ({ ok: true, data: game }) };
+      }
+      if (url.endsWith('/visits')) {
+        game = gamePayload('playing', 2);
+        return { ok: true, json: async () => ({ ok: true, data: game }) };
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    },
+    console: { error() {} },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  elements.matchList.handlers.click({ target: { closest: () => ({ dataset: { matchId: match.id } }) } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(elements.matchListView.hidden, true);
+  assert.equal(elements.gameView.hidden, false);
+  assert.equal(elements.tournamentCard.hidden, true);
+  assert.match(elements.gameContent.innerHTML, /Spiel starten/);
+  assert.match(elements.gameContent.innerHTML, /game-start-score">501<\/h1>/);
+  assert.doesNotMatch(elements.gameContent.innerHTML, /X01 501|PDC-Bull-Off/);
+  assert.match(elements.gameContent.innerHTML, /Wurf auf das Bullseye\. Es muss das Bullseye oder Single Bull getroffen werden\. Das höhere Feld fängt an\./);
+  assert.match(elements.gameContent.innerHTML, /class="game-setup-entries"/);
+  assert.match(elements.gameContent.innerHTML, /class="game-actions game-start-actions"/);
+
+  match.rules.bullOutRule = 'classic';
+  context.renderGame();
+  assert.match(elements.gameContent.innerHTML, /Wurf auf das Bullseye\. Wer näher dran ist, fängt an\./);
+  match.rules.bullOutRule = 'pdc';
+
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'start-game' } }) } });
+  await new Promise((resolve) => setImmediate(resolve));
+  for (let index = 0; index < 3; index += 1) {
+    elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'number', value: '0' } }) } });
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  const visitRequest = requests.find((request) => request.url.endsWith('/visits'));
+  assert.ok(visitRequest);
+  assert.deepEqual(JSON.parse(visitRequest.options.body).darts, [
+    { kind: 'number', value: 0, multiplier: 1 },
+    { kind: 'number', value: 0, multiplier: 1 },
+    { kind: 'number', value: 0, multiplier: 1 },
+  ]);
+  assert.match(visitRequest.options.headers['X-Client-Session'], /^[0-9a-f-]{36}$/);
+
+  elements.backToMatches.handlers.click();
+  assert.equal(elements.tournamentCard.hidden, false);
 });
 
 test('health icons reflect backend and database failures and recovery', async () => {

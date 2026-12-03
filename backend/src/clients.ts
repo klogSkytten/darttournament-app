@@ -30,7 +30,7 @@ function hashToken(token: string): string {
 export async function lockClientAssignment(
   client: PoolClient,
   req: Request,
-): Promise<{ tournamentId: string; boardNumber: number } | null> {
+): Promise<{ tournamentId: string; boardNumber: number; clientId: string } | null> {
   const token = tokenFromCookie(req);
   if (!token) return null;
   await client.query('SELECT pg_advisory_xact_lock(827364827365)');
@@ -39,7 +39,7 @@ export async function lockClientAssignment(
   );
   if (!tournament.rowCount) return null;
   const assignment = await client.query(
-    `SELECT board_number FROM tournament_board_clients
+    `SELECT id, board_number FROM tournament_board_clients
      WHERE tournament_id = $1 AND client_secret_hash = $2 AND revoked_at IS NULL
        AND board_number IS NOT NULL AND reservation_expires_at > clock_timestamp() AND token_expires_at > clock_timestamp()
      FOR UPDATE`,
@@ -48,6 +48,7 @@ export async function lockClientAssignment(
   return assignment.rowCount ? {
     tournamentId: tournament.rows[0].id as string,
     boardNumber: assignment.rows[0].board_number as number,
+    clientId: assignment.rows[0].id as string,
   } : null;
 }
 
@@ -89,9 +90,10 @@ clientRouter.get('/api/client/matches', async (req, res) => {
          tpr.sets_to_win, tpr.legs_to_win, tpr.starting_score,
          tpr.start_rule, tpr.checkout_rule, tpr.bull_out_rule,
          tmp.slot, tmp.tournament_entry_id,
-         COALESCE(team.name, concat_ws(' ', person.first_name, person.last_name)) AS participant_name,
-         COALESCE(ter.sets_won, 0) AS sets_won,
-         COALESCE(ter.legs_won, 0) AS legs_won,
+         COALESCE(team.name, NULLIF(person.nickname, ''), concat_ws(' ', person.first_name, person.last_name)) AS participant_name,
+         COALESCE((tmgs.snapshot->'setsWon'->>tmp.tournament_entry_id::text)::int, ter.sets_won, 0) AS sets_won,
+         COALESCE((tmgs.snapshot->'legsWon'->>tmp.tournament_entry_id::text)::int, ter.legs_won, 0) AS legs_won,
+         tmgs.status AS game_status,
          tmr.tournament_entry_id AS winner_entry_id
        FROM tournament_matches tm
        JOIN tournament_phases tp ON tp.id = tm.phase_id
@@ -102,6 +104,7 @@ clientRouter.get('/api/client/matches', async (req, res) => {
        LEFT JOIN teams team ON team.id = te.team_id
        LEFT JOIN tournament_match_entry_results ter
          ON ter.match_id = tm.id AND ter.tournament_entry_id = tmp.tournament_entry_id
+       LEFT JOIN tournament_match_game_states tmgs ON tmgs.match_id = tm.id
        LEFT JOIN tournament_match_results tmr ON tmr.match_id = tm.id
        WHERE tm.tournament_id = $1 AND tm.board_number = $2
          AND tm.status IN ('scheduled', 'in_progress')
@@ -129,6 +132,7 @@ clientRouter.get('/api/client/matches', async (req, res) => {
             bullOutRule: row.bull_out_rule,
           },
           winnerEntryId: row.winner_entry_id,
+          gameStatus: row.game_status || 'ready',
           participants: [],
         };
         matchesById.set(row.id as string, match);
@@ -503,6 +507,10 @@ clientRouter.delete('/api/tournaments/:id/clients/:clientId', async (req, res) =
 });
 
 clientRouter.post('/api/client/session', async (req, res) => {
+  const sessionId = req.body?.sessionId;
+  if (sessionId !== undefined && (typeof sessionId !== 'string' || !uuidPattern.test(sessionId))) {
+    return problem(res, 400, 'VALIDATION_ERROR', 'Die Browser-Session ist ungültig.');
+  }
   const token = tokenFromCookie(req);
   let client: PoolClient;
   try {
@@ -530,9 +538,16 @@ clientRouter.post('/api/client/session', async (req, res) => {
       );
       const assignment = previous.rows[0];
       if (assignment && assignment.tournament_id === tournament.id) {
+        if (sessionId && assignment.active_session_id
+          && assignment.active_session_id !== sessionId
+          && req.body?.claimSession !== true) {
+          await client.query('COMMIT');
+          return problem(res, 409, 'CLIENT_SESSION_REPLACED', 'Diese Browser-Session wurde durch eine neuere Session ersetzt.');
+        }
         const renewed = await client.query(
           `UPDATE tournament_board_clients
            SET last_heartbeat_at = now(), reservation_expires_at = now() + interval '15 minutes',
+               active_session_id = COALESCE($2::uuid, active_session_id),
                token_expires_at = now() + interval '24 hours', updated_at = now()
            WHERE id = $1 AND revoked_at IS NULL AND board_number IS NOT NULL
              AND (
@@ -545,16 +560,23 @@ clientRouter.post('/api/client/session', async (req, res) => {
                )
              )
            RETURNING id, board_number`,
-          [assignment.id],
+          [assignment.id, sessionId || null],
         );
         if (renewed.rowCount) {
           await rebalanceTournamentMatches(client, tournament.id);
           const currentAssignment = await client.query(
-            'SELECT board_number FROM tournament_board_clients WHERE id = $1',
+            'SELECT board_number, active_session_id FROM tournament_board_clients WHERE id = $1',
             [renewed.rows[0].id],
           );
           await client.query('COMMIT');
-          return res.json({ ok: true, data: { tournament, boardNumber: currentAssignment.rows[0].board_number } });
+          return res.json({
+            ok: true,
+            data: {
+              tournament,
+              boardNumber: currentAssignment.rows[0].board_number,
+              activeSessionId: currentAssignment.rows[0].active_session_id,
+            },
+          });
         }
         if (req.body?.retry !== true) {
           await client.query('COMMIT');
@@ -588,19 +610,27 @@ clientRouter.post('/api/client/session', async (req, res) => {
     const newToken = randomBytes(32).toString('hex');
     await client.query(
       `INSERT INTO tournament_board_clients
-         (tournament_id, client_secret_hash, board_number, last_heartbeat_at, reservation_expires_at, token_expires_at)
-       VALUES ($1, $2, $3, now(), now() + interval '15 minutes', now() + interval '24 hours')`,
-      [tournament.id, hashToken(newToken), board],
+        (tournament_id, client_secret_hash, board_number, active_session_id,
+         last_heartbeat_at, reservation_expires_at, token_expires_at)
+       VALUES ($1, $2, $3, $4, now(), now() + interval '15 minutes', now() + interval '24 hours')`,
+      [tournament.id, hashToken(newToken), board, sessionId || null],
     );
     await rebalanceTournamentMatches(client, tournament.id);
     const currentAssignment = await client.query(
-      `SELECT board_number FROM tournament_board_clients
+      `SELECT board_number, active_session_id FROM tournament_board_clients
        WHERE tournament_id = $1 AND client_secret_hash = $2 AND revoked_at IS NULL`,
       [tournament.id, hashToken(newToken)],
     );
     await client.query('COMMIT');
     setToken(res, req, newToken);
-    return res.status(201).json({ ok: true, data: { tournament, boardNumber: currentAssignment.rows[0].board_number } });
+    return res.status(201).json({
+      ok: true,
+      data: {
+        tournament,
+        boardNumber: currentAssignment.rows[0].board_number,
+        activeSessionId: currentAssignment.rows[0].active_session_id,
+      },
+    });
   } catch (error) {
     await rollback(client);
     console.error('Failed to register client:', error);
