@@ -229,7 +229,9 @@ async function apiRequest(url, options = {}) {
   }
 
   if (!response.ok) {
-    throw new Error(data.message || 'Anfrage fehlgeschlagen.');
+    const error = new Error(data.message || 'Anfrage fehlgeschlagen.');
+    error.code = data.code;
+    throw error;
   }
   return data;
 }
@@ -3020,7 +3022,10 @@ function bindStepActions() {
           }
         } catch (error) {
           control.value = previousValue;
-          showNotice(error.message, 'error');
+          showNotice(
+            error.message,
+            error.code === 'ACTIVE_GAMES_PREVENT_BOARD_REDUCTION' ? 'warning' : 'error',
+          );
         } finally {
           control.disabled = false;
         }
@@ -3223,7 +3228,7 @@ function bindStepActions() {
         await loadData();
         renderStep();
       } catch (error) {
-        showNotice(error.message, 'error');
+        showNotice(error.message, error.code === 'CLIENT_HAS_ACTIVE_GAME' ? 'warning' : 'error');
       }
     });
   });

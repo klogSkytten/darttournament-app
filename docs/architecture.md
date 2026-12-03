@@ -16,9 +16,9 @@ This repository contains the platform-independent Dart tournament application.
 Frontend, Client and Broadcasting call the backend through Traefik.
 The backend alone has access to PostgreSQL.
 
-The admin configures the board count per tournament under Clients. A count
-cannot be reduced past an occupied or reserved board; disconnect that client
-first. New tournaments start with one board; existing board counts are preserved.
+The admin configures the board count per tournament under Clients. Before a
+tournament starts, a count cannot be reduced past an occupied or reserved
+board. New tournaments start with one board; existing board counts are preserved.
 
 Clients register automatically against the active tournament. The backend
 stores a hash of the 24-hour HttpOnly token and assigns the lowest available
@@ -29,8 +29,12 @@ token and releases its board. A client that loses its assignment can request
 a new one explicitly.
 
 At tournament start, known matches are assigned round-robin by match number
-across the configured boards. Clients retrieve only their own board's matches
-through the authenticated client API.
+across the configured boards. While a tournament is running, scheduled matches
+are rebalanced when the board count or active client set changes. Timed-out
+idle clients are removed before online idle clients when reducing the board
+count. In-progress matches stay with their assigned client; a reduction is
+rejected if it would leave fewer boards than active games. Clients retrieve
+only their own board's matches through the authenticated client API.
 
 An assigned client can register individual players or form teams until the
 tournament starts. The backend checks the assignment and tournament status

@@ -76,6 +76,12 @@ clientRouter.get('/api/client/matches', async (req, res) => {
       await client.query('ROLLBACK');
       return problem(res, 401, 'CLIENT_UNAUTHORIZED', 'Die Client-Zuordnung ist nicht mehr gültig.');
     }
+    await rebalanceTournamentMatches(client, assignment.tournamentId);
+    const currentAssignment = await lockClientAssignment(client, req);
+    if (!currentAssignment) {
+      await client.query('ROLLBACK');
+      return problem(res, 401, 'CLIENT_UNAUTHORIZED', 'Die Client-Zuordnung ist nicht mehr gültig.');
+    }
     const result = await client.query(
       `SELECT
          tm.id, tm.match_number, tm.round_number, tm.status AS match_status,
@@ -100,7 +106,7 @@ clientRouter.get('/api/client/matches', async (req, res) => {
        WHERE tm.tournament_id = $1 AND tm.board_number = $2
          AND tm.status IN ('scheduled', 'in_progress')
        ORDER BY tm.match_number, tmp.slot`,
-      [assignment.tournamentId, assignment.boardNumber],
+      [currentAssignment.tournamentId, currentAssignment.boardNumber],
     );
     const matchesById = new Map<string, Record<string, unknown> & { participants: unknown[] }>();
     for (const row of result.rows) {
@@ -140,7 +146,7 @@ clientRouter.get('/api/client/matches', async (req, res) => {
     await client.query('COMMIT');
     return res.json({
       ok: true,
-      data: { boardNumber: assignment.boardNumber, matches: [...matchesById.values()] },
+      data: { boardNumber: currentAssignment.boardNumber, matches: [...matchesById.values()] },
     });
   } catch (error) {
     await rollback(client);
@@ -164,9 +170,142 @@ async function releaseExpired(client: PoolClient, tournamentId: string) {
     `UPDATE tournament_board_clients
      SET board_number = NULL, revoked_at = now(), updated_at = now()
      WHERE tournament_id = $1 AND board_number IS NOT NULL
-       AND (reservation_expires_at <= now() OR token_expires_at <= now())`,
+       AND (reservation_expires_at <= now() OR token_expires_at <= now())
+       AND NOT EXISTS (
+         SELECT 1 FROM tournament_matches tm
+         WHERE tm.tournament_id = tournament_board_clients.tournament_id
+           AND tm.board_number = tournament_board_clients.board_number
+           AND tm.status = 'in_progress'
+       )`,
     [tournamentId],
   );
+}
+
+async function rebalanceTournamentMatches(
+  client: PoolClient,
+  tournamentId: string,
+  options: { targetBoardCount?: number; compactClients?: boolean } = {},
+): Promise<boolean> {
+  const tournamentResult = await client.query(
+    'SELECT status, dartboard_count FROM tournaments WHERE id = $1 FOR UPDATE',
+    [tournamentId],
+  );
+  if (!tournamentResult.rowCount || tournamentResult.rows[0].status !== 'running') return true;
+
+  const boardCount = options.targetBoardCount ?? tournamentResult.rows[0].dartboard_count as number;
+  await releaseExpired(client, tournamentId);
+  const activeBoardsResult = await client.query(
+    `SELECT DISTINCT board_number
+     FROM tournament_matches
+     WHERE tournament_id = $1 AND status = 'in_progress' AND board_number IS NOT NULL
+     ORDER BY board_number`,
+    [tournamentId],
+  );
+  const activeBoards = activeBoardsResult.rows.map((row) => Number(row.board_number));
+  if (options.compactClients && activeBoards.length > boardCount) return false;
+
+  const assignedClients = await client.query(
+    `SELECT id, board_number,
+            COALESCE(last_heartbeat_at > now() - interval '5 minutes', false)
+              AND reservation_expires_at > now() AND token_expires_at > now() AS online
+     FROM tournament_board_clients
+     WHERE tournament_id = $1 AND board_number IS NOT NULL AND revoked_at IS NULL
+     ORDER BY board_number
+     FOR UPDATE`,
+    [tournamentId],
+  );
+
+  let boardMapping = new Map<number, number>();
+  let clientsForScheduling = assignedClients.rows;
+  if (options.compactClients) {
+    const activeBoardSet = new Set(activeBoards);
+    const pinnedClients = assignedClients.rows.filter((row) => activeBoardSet.has(Number(row.board_number)));
+    const idleClients = assignedClients.rows
+      .filter((row) => !activeBoardSet.has(Number(row.board_number)))
+      .sort((first, second) => Number(second.online) - Number(first.online)
+        || Number(first.board_number) - Number(second.board_number));
+    const retainedIdleClients = idleClients.slice(0, boardCount - activeBoards.length);
+    const removedClientIds = idleClients.slice(boardCount - activeBoards.length).map((row) => row.id as string);
+    let nextBoardNumber = 1;
+    for (const boardNumber of activeBoards) boardMapping.set(boardNumber, nextBoardNumber++);
+    for (const row of retainedIdleClients) boardMapping.set(Number(row.board_number), nextBoardNumber++);
+
+    await client.query(
+      `UPDATE tournament_board_clients
+       SET board_number = NULL, updated_at = now()
+       WHERE tournament_id = $1 AND board_number IS NOT NULL`,
+      [tournamentId],
+    );
+    if (removedClientIds.length) {
+      await client.query(
+        `UPDATE tournament_board_clients
+         SET revoked_at = now(), updated_at = now()
+         WHERE id = ANY($1::uuid[])`,
+        [removedClientIds],
+      );
+    }
+    for (const row of [...pinnedClients, ...retainedIdleClients]) {
+      const newBoardNumber = boardMapping.get(Number(row.board_number));
+      await client.query(
+        'UPDATE tournament_board_clients SET board_number = $2, updated_at = now() WHERE id = $1',
+        [row.id, newBoardNumber],
+      );
+    }
+    for (const [oldBoardNumber, newBoardNumber] of boardMapping) {
+      await client.query(
+        `UPDATE tournament_matches SET board_number = $3, updated_at = now()
+         WHERE tournament_id = $1 AND board_number = $2 AND status = 'in_progress'`,
+        [tournamentId, oldBoardNumber, newBoardNumber],
+      );
+    }
+    clientsForScheduling = [
+      ...pinnedClients.map((row) => ({
+        ...row,
+        board_number: boardMapping.get(Number(row.board_number)),
+      })),
+      ...retainedIdleClients.map((row) => ({
+        ...row,
+        board_number: boardMapping.get(Number(row.board_number)),
+      })),
+    ];
+  }
+
+  const activeBoardNumbers = activeBoards.map((boardNumber) => (
+    options.compactClients ? boardMapping.get(boardNumber) as number : boardNumber
+  ));
+  const onlineBoardNumbers = clientsForScheduling
+    .filter((row) => row.online)
+    .map((row) => Number(row.board_number));
+  const availableBoards = [...new Set([...activeBoardNumbers, ...onlineBoardNumbers])]
+    .sort((first, second) => first - second);
+
+  if (availableBoards.length) {
+    await client.query(
+      `WITH plan AS (
+         SELECT tm.id,
+                allocation.board_numbers[
+                  ((tm.match_number - 1) % cardinality(allocation.board_numbers)) + 1
+                ] AS board_number
+         FROM tournament_matches tm
+         CROSS JOIN (SELECT $2::integer[] AS board_numbers) allocation
+         WHERE tm.tournament_id = $1 AND tm.status = 'scheduled'
+       )
+       UPDATE tournament_matches tm
+       SET board_number = plan.board_number, updated_at = now()
+       FROM plan
+       WHERE tm.id = plan.id AND tm.board_number IS DISTINCT FROM plan.board_number`,
+      [tournamentId, availableBoards],
+    );
+  } else {
+    await client.query(
+      `UPDATE tournament_matches
+       SET board_number = ((match_number - 1) % $2) + 1, updated_at = now()
+       WHERE tournament_id = $1 AND status = 'scheduled'
+         AND board_number IS DISTINCT FROM ((match_number - 1) % $2) + 1`,
+      [tournamentId, boardCount],
+    );
+  }
+  return true;
 }
 
 clientRouter.get('/api/client/registration-options', async (req, res) => {
@@ -241,21 +380,44 @@ clientRouter.put('/api/tournaments/:id/boards', async (req, res) => {
   }
   try {
     await client.query('BEGIN');
-    const tournament = await client.query('SELECT id FROM tournaments WHERE id = $1 FOR UPDATE', [req.params.id]);
+    await client.query('SELECT pg_advisory_xact_lock(827364827365)');
+    const tournament = await client.query(
+      'SELECT id, status, dartboard_count FROM tournaments WHERE id = $1 FOR UPDATE',
+      [req.params.id],
+    );
     if (!tournament.rowCount) {
       await client.query('ROLLBACK');
       return problem(res, 404, 'TOURNAMENT_NOT_FOUND', 'Turnier nicht gefunden.');
     }
-    await releaseExpired(client, req.params.id);
-    const occupied = await client.query(
-      'SELECT 1 FROM tournament_board_clients WHERE tournament_id = $1 AND board_number > $2 LIMIT 1',
-      [req.params.id, count],
-    );
-    if (occupied.rowCount) {
-      await client.query('ROLLBACK');
-      return problem(res, 409, 'BOARD_IN_USE', 'Die Boardanzahl kann nicht reduziert werden, solange höhere Boards belegt oder reserviert sind.');
+    const previousCount = Number(tournament.rows[0].dartboard_count);
+    const running = tournament.rows[0].status === 'running';
+    if (!running || count >= previousCount) {
+      await releaseExpired(client, req.params.id);
+      const occupied = await client.query(
+        'SELECT 1 FROM tournament_board_clients WHERE tournament_id = $1 AND board_number > $2 LIMIT 1',
+        [req.params.id, count],
+      );
+      if (occupied.rowCount) {
+        await client.query('ROLLBACK');
+        return problem(res, 409, 'BOARD_IN_USE', 'Die Boardanzahl kann nicht reduziert werden, solange höhere Boards belegt oder reserviert sind.');
+      }
     }
     await client.query('UPDATE tournaments SET dartboard_count = $2, updated_at = now() WHERE id = $1', [req.params.id, count]);
+    if (running) {
+      const rebalanced = await rebalanceTournamentMatches(client, req.params.id, {
+        targetBoardCount: count,
+        compactClients: count < previousCount,
+      });
+      if (!rebalanced) {
+        await client.query('ROLLBACK');
+        return problem(
+          res,
+          409,
+          'ACTIVE_GAMES_PREVENT_BOARD_REDUCTION',
+          'Die Boardanzahl kann nicht reduziert werden, da auf zu vielen Dartboards Spiele aktiv sind.',
+        );
+      }
+    }
     await client.query('COMMIT');
     return res.json({ ok: true, data: { count } });
   } catch (error) {
@@ -292,19 +454,51 @@ clientRouter.delete('/api/tournaments/:id/clients/:clientId', async (req, res) =
   if (!uuidPattern.test(req.params.id) || !uuidPattern.test(req.params.clientId)) {
     return problem(res, 422, 'VALIDATION_ERROR', 'Turnier- oder Client-ID ist ungültig.');
   }
+  let client: PoolClient;
   try {
-    const result = await database.query(
-      `UPDATE tournament_board_clients
-       SET board_number = NULL, revoked_at = now(), updated_at = now()
+    client = await database.connect();
+  } catch (error) {
+    console.error('Failed to connect while disconnecting client:', error);
+    return problem(res, 500, 'INTERNAL_ERROR', 'Der Client konnte nicht getrennt werden.');
+  }
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(827364827365)');
+    const assignment = await client.query(
+      `SELECT board_number FROM tournament_board_clients
        WHERE tournament_id = $1 AND id = $2 AND revoked_at IS NULL AND board_number IS NOT NULL
-       RETURNING id`,
+       FOR UPDATE`,
       [req.params.id, req.params.clientId],
     );
-    if (!result.rowCount) return problem(res, 404, 'CLIENT_NOT_FOUND', 'Client nicht gefunden.');
+    if (!assignment.rowCount) {
+      await client.query('ROLLBACK');
+      return problem(res, 404, 'CLIENT_NOT_FOUND', 'Client nicht gefunden.');
+    }
+    const activeMatch = await client.query(
+      `SELECT 1 FROM tournament_matches
+       WHERE tournament_id = $1 AND board_number = $2 AND status = 'in_progress'
+       LIMIT 1`,
+      [req.params.id, assignment.rows[0].board_number],
+    );
+    if (activeMatch.rowCount) {
+      await client.query('ROLLBACK');
+      return problem(res, 409, 'CLIENT_HAS_ACTIVE_GAME', 'Der Client kann nicht getrennt werden, solange ein Spiel aktiv ist.');
+    }
+    await client.query(
+      `UPDATE tournament_board_clients
+       SET board_number = NULL, revoked_at = now(), updated_at = now()
+       WHERE tournament_id = $1 AND id = $2`,
+      [req.params.id, req.params.clientId],
+    );
+    await rebalanceTournamentMatches(client, req.params.id);
+    await client.query('COMMIT');
     return res.json({ ok: true, data: null });
   } catch (error) {
+    await rollback(client);
     console.error('Failed to disconnect client:', error);
     return problem(res, 500, 'INTERNAL_ERROR', 'Der Client konnte nicht getrennt werden.');
+  } finally {
+    client.release();
   }
 });
 
@@ -338,15 +532,29 @@ clientRouter.post('/api/client/session', async (req, res) => {
       if (assignment && assignment.tournament_id === tournament.id) {
         const renewed = await client.query(
           `UPDATE tournament_board_clients
-           SET last_heartbeat_at = now(), reservation_expires_at = now() + interval '15 minutes', updated_at = now()
+           SET last_heartbeat_at = now(), reservation_expires_at = now() + interval '15 minutes',
+               token_expires_at = now() + interval '24 hours', updated_at = now()
            WHERE id = $1 AND revoked_at IS NULL AND board_number IS NOT NULL
-             AND reservation_expires_at > now() AND token_expires_at > now()
+             AND (
+               (reservation_expires_at > now() AND token_expires_at > now())
+               OR EXISTS (
+                 SELECT 1 FROM tournament_matches tm
+                 WHERE tm.tournament_id = tournament_board_clients.tournament_id
+                   AND tm.board_number = tournament_board_clients.board_number
+                   AND tm.status = 'in_progress'
+               )
+             )
            RETURNING id, board_number`,
           [assignment.id],
         );
         if (renewed.rowCount) {
+          await rebalanceTournamentMatches(client, tournament.id);
+          const currentAssignment = await client.query(
+            'SELECT board_number FROM tournament_board_clients WHERE id = $1',
+            [renewed.rows[0].id],
+          );
           await client.query('COMMIT');
-          return res.json({ ok: true, data: { tournament, boardNumber: renewed.rows[0].board_number } });
+          return res.json({ ok: true, data: { tournament, boardNumber: currentAssignment.rows[0].board_number } });
         }
         if (req.body?.retry !== true) {
           await client.query('COMMIT');
@@ -384,9 +592,15 @@ clientRouter.post('/api/client/session', async (req, res) => {
        VALUES ($1, $2, $3, now(), now() + interval '15 minutes', now() + interval '24 hours')`,
       [tournament.id, hashToken(newToken), board],
     );
+    await rebalanceTournamentMatches(client, tournament.id);
+    const currentAssignment = await client.query(
+      `SELECT board_number FROM tournament_board_clients
+       WHERE tournament_id = $1 AND client_secret_hash = $2 AND revoked_at IS NULL`,
+      [tournament.id, hashToken(newToken)],
+    );
     await client.query('COMMIT');
     setToken(res, req, newToken);
-    return res.status(201).json({ ok: true, data: { tournament, boardNumber: board } });
+    return res.status(201).json({ ok: true, data: { tournament, boardNumber: currentAssignment.rows[0].board_number } });
   } catch (error) {
     await rollback(client);
     console.error('Failed to register client:', error);

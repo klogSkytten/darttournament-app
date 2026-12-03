@@ -324,7 +324,7 @@ test('renaming a reused team preserves its identity and rolls back name conflict
       const session = await response.json();
       const cookie = response.headers.get('set-cookie').split(';')[0];
       const matchesResponse = await fetch(`${base}/api/client/matches`, { headers: { Cookie: cookie } });
-      return { session: session.data, ...(await matchesResponse.json()) };
+      return { cookie, session: session.data, ...(await matchesResponse.json()) };
     }));
     assert.deepEqual(boardMatchLists.map((list) => list.data.matches.map((match) => match.matchNumber)), [[1, 3, 5], [2, 4, 6]]);
     assert.ok(boardMatchLists.every((list) => list.data.boardNumber === list.session.boardNumber));
@@ -353,6 +353,69 @@ test('renaming a reused team preserves its identity and rolls back name conflict
       tournamentId: runningTournament.id,
       personId: runningPeople[4].id,
     }, 409);
+
+    const activeMatch = matchesAfterEdit.data.matches.find(
+      (match) => match.boardNumber === 2 && match.status === 'scheduled',
+    );
+    const otherBoardMatch = matchesAfterEdit.data.matches.find(
+      (match) => match.boardNumber === 1 && match.status === 'scheduled',
+    );
+    const clientsBeforeReduction = await (await fetch(
+      `${base}/api/tournaments/${runningTournament.id}/clients`,
+    )).json();
+    const activeClient = clientsBeforeReduction.data.find((entry) => entry.boardNumber === 2);
+    const idleClient = clientsBeforeReduction.data.find((entry) => entry.boardNumber === 1);
+    const activeCookie = boardMatchLists.find((list) => list.session.boardNumber === 2).cookie;
+    const idleCookie = boardMatchLists.find((list) => list.session.boardNumber === 1).cookie;
+    await admin.query(
+      `UPDATE "${schema}".tournament_matches SET status = 'in_progress' WHERE id = ANY($1::uuid[])`,
+      [[activeMatch.id, otherBoardMatch.id]],
+    );
+    const activeDisconnect = await fetch(
+      `${base}/api/tournaments/${runningTournament.id}/clients/${activeClient.clientId}`,
+      { method: 'DELETE' },
+    );
+    assert.equal(activeDisconnect.status, 409);
+    assert.equal((await activeDisconnect.json()).code, 'CLIENT_HAS_ACTIVE_GAME');
+    const blockedReduction = await put(`/api/tournaments/${runningTournament.id}/boards`, { count: 1 }, 409);
+    assert.equal(blockedReduction.code, 'ACTIVE_GAMES_PREVENT_BOARD_REDUCTION');
+    const countBeforeSuccessfulReduction = await (await fetch(`${base}/api/tournaments/${runningTournament.id}`)).json();
+    assert.equal(countBeforeSuccessfulReduction.data.dartboard_count, 2);
+
+    await admin.query(
+      `UPDATE "${schema}".tournament_matches SET status = 'scheduled' WHERE id = $1`,
+      [otherBoardMatch.id],
+    );
+    await admin.query(
+      `UPDATE "${schema}".tournament_board_clients
+       SET last_heartbeat_at = now() - interval '10 minutes' WHERE id = $1`,
+      [idleClient.clientId],
+    );
+    await put(`/api/tournaments/${runningTournament.id}/boards`, { count: 1 });
+    const countAfterReduction = await (await fetch(`${base}/api/tournaments/${runningTournament.id}`)).json();
+    assert.equal(countAfterReduction.data.dartboard_count, 1);
+    const matchesAfterReduction = await (await fetch(`${base}/api/tournaments/${runningTournament.id}/matches`)).json();
+    assert.equal(matchesAfterReduction.data.matches.find((match) => match.id === activeMatch.id).status, 'in_progress');
+    assert.equal(matchesAfterReduction.data.matches.find((match) => match.id === activeMatch.id).boardNumber, 1);
+    assert.ok(matchesAfterReduction.data.matches
+      .filter((match) => match.status === 'scheduled')
+      .every((match) => match.boardNumber === 1));
+    const clientMatches = await fetch(`${base}/api/client/matches`, {
+      headers: { Cookie: activeCookie },
+    });
+    const activeClientMatches = await clientMatches.json();
+    assert.equal(activeClientMatches.data.boardNumber, 1);
+    assert.ok(activeClientMatches.data.matches.some(
+      (match) => match.id === activeMatch.id && match.status === 'in_progress',
+    ));
+    assert.equal((await fetch(`${base}/api/client/matches`, {
+      headers: { Cookie: idleCookie },
+    })).status, 401);
+    const retainedClient = await admin.query(
+      `SELECT board_number FROM "${schema}".tournament_board_clients WHERE id = $1`,
+      [activeClient.clientId],
+    );
+    assert.equal(retainedClient.rows[0].board_number, 1);
 
     await admin.query(`UPDATE "${schema}".tournaments SET status = 'finished' WHERE id = $1`, [runningTournament.id]);
     const largeTournament = (await post('/api/tournaments', { name: 'Large group' })).data;

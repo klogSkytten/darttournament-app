@@ -213,7 +213,13 @@ test('board count changes are saved and rejected changes restore the last saved 
     if (!url.endsWith('/boards')) return originalFetch(url, options);
     requests.push({ url, options });
     return reject
-      ? { ok: false, json: async () => ({ message: 'Board belegt' }) }
+      ? {
+        ok: false,
+        json: async () => ({
+          message: 'Alle Boards haben ein aktives Spiel.',
+          code: 'ACTIVE_GAMES_PREVENT_BOARD_REDUCTION',
+        }),
+      }
       : { ok: true, json: async () => ({ ok: true }) };
   };
   vm.runInContext(`
@@ -231,7 +237,8 @@ test('board count changes are saved and rejected changes restore the last saved 
   await handlers.change();
   assert.equal(control.value, '4');
   assert.equal(vm.runInContext('state.configuration.boardCount', context), '4');
-  assert.equal(elements.notice.textContent, 'Board belegt');
+  assert.equal(elements.notice.textContent, 'Alle Boards haben ein aktives Spiel.');
+  assert.equal(elements.notice.className, 'notice alert alert-warning show');
 });
 
 test('qualifier input is disabled when fewer than four participants are registered', async () => {
