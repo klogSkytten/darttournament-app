@@ -26,6 +26,8 @@ const gameContent = document.getElementById('gameContent');
 const backToMatches = document.getElementById('backToMatches');
 const tournamentDate = document.getElementById('tournamentDate');
 const tournamentStatus = document.getElementById('tournamentStatus');
+const fullscreenToggle = document.getElementById('fullscreenToggle');
+const fullscreenStatus = document.getElementById('fullscreenStatus');
 
 let tournamentId = null;
 let nextHeartbeat = 0;
@@ -89,6 +91,45 @@ function setAssignedBoard(board) {
   assignedBoard = board;
   boardLabel.hidden = board === null;
   boardLabel.textContent = board === null ? '' : `Dartboard ${board}`;
+}
+
+function updateFullscreenToggle() {
+  const isFullscreen = Boolean(document.fullscreenElement);
+  const label = isFullscreen ? 'Vollbild beenden' : 'Vollbild aktivieren';
+  fullscreenToggle.setAttribute('aria-label', label);
+  fullscreenToggle.setAttribute('aria-pressed', String(isFullscreen));
+  fullscreenToggle.title = label;
+  fullscreenToggle.innerHTML = isFullscreen
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3"></path><path d="M21 8h-3a2 2 0 0 1-2-2V3"></path><path d="M3 16h3a2 2 0 0 1 2 2v3"></path><path d="M16 21v-3a2 2 0 0 1 2-2h3"></path></svg>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M21 8V5a2 2 0 0 0-2-2h-3"></path><path d="M3 16v3a2 2 0 0 0 2 2h3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path></svg>';
+}
+
+const fullscreenSupported = Boolean(
+  document.fullscreenEnabled
+  && typeof document.documentElement?.requestFullscreen === 'function'
+  && typeof document.exitFullscreen === 'function',
+);
+fullscreenToggle.disabled = !fullscreenSupported;
+updateFullscreenToggle();
+if (fullscreenSupported) {
+  document.addEventListener('fullscreenchange', () => {
+    fullscreenStatus.textContent = '';
+    updateFullscreenToggle();
+  });
+  fullscreenToggle.addEventListener('click', async () => {
+    fullscreenStatus.textContent = '';
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch (error) {
+      console.error('Could not toggle client fullscreen:', error);
+      fullscreenStatus.textContent = 'Vollbildmodus konnte nicht geändert werden.';
+    }
+  });
+} else {
+  const message = 'Vollbildmodus wird von diesem Browser nicht unterstützt';
+  fullscreenToggle.setAttribute('aria-label', message);
+  fullscreenToggle.title = message;
 }
 
 function resetRegistration() {

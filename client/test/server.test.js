@@ -16,11 +16,12 @@ function makeElements() {
     'tournamentStatus', 'gameMode', 'matchListView', 'matchList',
     'gameView', 'gameContent', 'backToMatches',
     'backendHealthStatus', 'databaseHealthStatus',
+    'fullscreenToggle', 'fullscreenStatus',
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, {
-    textContent: '', hidden: false, value: '', options: [], handlers: {},
+    textContent: '', hidden: false, value: '', options: [], handlers: {}, attributes: {},
     addEventListener(event, callback) { this.handlers[event] = callback; },
-    setAttribute() {},
+    setAttribute(name, value) { this.attributes[name] = value; },
     svg: { innerHTML: '' },
     querySelector(selector) { return selector === 'svg' ? this.svg : null; },
     replaceChildren() { this.options = []; this.value = ''; },
@@ -68,6 +69,7 @@ test('client route and its assets are served without capturing unrelated paths',
     const page = await (await fetch(`${base}/client`)).text();
     assert.match(page, new RegExp(`v${require('../package.json').version.replaceAll('.', '\\.')}`));
     assert.doesNotMatch(page, /Deine Spiele/);
+    assert.match(page, /id="fullscreenToggle"[^>]+aria-label="Vollbild aktivieren"/);
     assert.equal((await fetch(`${base}/client/app.js`)).status, 200);
     for (const asset of ['logo-wordmark.svg', 'logo-icon.svg', 'bg-board.css', 'avatar.global.js']) {
       assert.equal((await fetch(`${base}/client/${asset}`)).status, 200);
@@ -79,6 +81,63 @@ test('client route and its assets are served without capturing unrelated paths',
       await once(child, 'exit');
     }
   }
+});
+
+test('fullscreen control enters and exits fullscreen while keeping its accessible state in sync', async () => {
+  const elements = makeElements();
+  const documentHandlers = {};
+  let fullscreenElement = null;
+  const document = {
+    fullscreenEnabled: true,
+    get fullscreenElement() { return fullscreenElement; },
+    getElementById: (id) => elements[id],
+    addEventListener(event, callback) { documentHandlers[event] = callback; },
+    documentElement: {
+      requestFullscreen: async () => {
+        fullscreenElement = document.documentElement;
+        documentHandlers.fullscreenchange();
+      },
+    },
+    exitFullscreen: async () => {
+      fullscreenElement = null;
+      documentHandlers.fullscreenchange();
+    },
+  };
+  const context = vm.createContext({
+    document,
+    window: {
+      setTimeout() {},
+      setInterval() {},
+      Avatar: { playerUrl: () => 'avatar', teamUrl: () => 'team-avatar' },
+    },
+    Date,
+    Intl,
+    Option: function Option(text, value) { this.text = text; this.value = value; },
+    fetch: async (url) => {
+      const results = {
+        '/api/health': { status: 'ok', service: 'backend' },
+        '/api/ready': { ok: true, checks: { database: 'ok' } },
+        '/api/client/tournament': { ok: true, data: { id: 't', name: 'Test', status: 'open' } },
+        '/api/client/session': { ok: true, data: { tournament: { id: 't', name: 'Test', status: 'open' }, boardNumber: 1 } },
+        '/api/client/registration-options': { ok: true, data: { persons: [], entries: [] } },
+      };
+      return { ok: true, json: async () => results[url] };
+    },
+    console,
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(elements.fullscreenToggle.disabled, false);
+  assert.equal(elements.fullscreenToggle.attributes['aria-pressed'], 'false');
+  await elements.fullscreenToggle.handlers.click();
+  assert.equal(fullscreenElement, document.documentElement);
+  assert.equal(elements.fullscreenToggle.attributes['aria-label'], 'Vollbild beenden');
+  assert.equal(elements.fullscreenToggle.attributes['aria-pressed'], 'true');
+  await elements.fullscreenToggle.handlers.click();
+  assert.equal(fullscreenElement, null);
+  assert.equal(elements.fullscreenToggle.attributes['aria-label'], 'Vollbild aktivieren');
+  assert.equal(elements.fullscreenToggle.attributes['aria-pressed'], 'false');
 });
 
 test('registration refresh synchronizes entries without losing the form and keeps singles available for teams', async () => {
