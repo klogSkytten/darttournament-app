@@ -35,6 +35,7 @@ test('database bootstrap is repeatable and enforces core relationships', {
     assert.deepEqual(
       initializedTables.rows.map((row) => row.table_name).sort(),
       [
+        'checkout_routes',
         'general_settings',
         'persons',
         'schema_migrations',
@@ -55,6 +56,14 @@ test('database bootstrap is repeatable and enforces core relationships', {
         'tournaments',
       ].sort(),
     );
+    const checkoutRouteCount = await testPool.query(
+      'SELECT count(*)::integer AS count FROM checkout_routes',
+    );
+    assert.equal(checkoutRouteCount.rows[0].count, 168);
+    const maximumCheckout = await testPool.query(
+      'SELECT route FROM checkout_routes WHERE score = 170 AND darts_required = 3',
+    );
+    assert.deepEqual(maximumCheckout.rows[0].route, ['T20', 'T20', 'BULL']);
     const defaultSettings = await testPool.query('SELECT settings FROM general_settings WHERE id = 1');
     assert.equal(defaultSettings.rows[0].settings.rules.groupPhase.startingScore, 301);
     assert.equal(defaultSettings.rows[0].settings.rules.luckyLosers.legsToWin, 3);

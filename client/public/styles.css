@@ -99,8 +99,10 @@ input:not([type="checkbox"]), select { width: 100%; min-height: 40px; padding: 8
 .game-score-average svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .game-score-remaining { margin: 2px 0 0; color: var(--prime); font-size: 28px; line-height: 1; }
 .game-score-last-visit { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
-.game-score-last-visit .game-dart { min-width: 0; padding: 4px 6px; border-color: var(--prime); background: transparent; font-size: 12px; }
+.game-score-last-visit .game-dart { display: inline-flex; min-width: 0; min-height: 24px; align-items: center; justify-content: center; padding: 3px 8px; border-color: var(--prime); border-radius: 999px; background: transparent; font-size: 12px; line-height: 1; }
 .game-score-last-visit .is-bust { background: #fff6e5; color: #a16207; }
+.game-checkout-route { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 4px; width: 100%; min-height: 24px; margin-top: 2px; }
+.game-checkout-route span { display: inline-flex; min-height: 24px; align-items: center; padding: 3px 8px; border-radius: 999px; background: var(--prime); color: white; font-size: 12px; font-weight: 700; line-height: 1; }
 .game-current-turn { padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgb(212 175 55 / 12%); text-align: center; }
 .game-setup-parties { display: grid; gap: 12px; }
 .game-setup-party { display: grid; gap: 7px; }
@@ -112,10 +114,13 @@ input:not([type="checkbox"]), select { width: 100%; min-height: 40px; padding: 8
 .game-start-actions .button { width: 100%; }
 .game-bull-options, .game-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .game-bull-options .button { flex: 1 1 90px; }
-.game-keypad { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 7px; margin-top: 8px; }
+.game-panel:has(.game-keypad) { container-type: inline-size; }
+.game-keypad, .game-controls { --key-min-height: 42px; --key-height: max(var(--key-min-height), min(calc((100cqw - 42px) / 7), calc((100vh - 632px) / 4))); }
+.game-keypad { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-auto-rows: var(--key-height); gap: 7px; margin-top: 8px; }
 .game-controls { display: flex; gap: 7px; margin-top: 9px; }
-.game-controls .game-key { flex: 1 1 0; min-width: 0; font-size: 14px; }
+.game-controls .game-key { height: var(--key-height); min-height: var(--key-min-height); flex: 1 1 0; min-width: 0; font-size: 14px; }
 .game-key { min-height: 42px; padding: 5px; border: 1px solid var(--line); border-radius: 8px; background: white; color: var(--ink); font-size: 16px; font-weight: 700; cursor: pointer; }
+.game-keypad .game-key { height: 100%; min-height: var(--key-min-height); }
 .game-key:hover:not(:disabled), .game-key.is-selected { border-color: var(--sec); background: #fff8df; }
 .game-key:disabled { opacity: .4; }
 .game-correction-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -165,16 +170,26 @@ input:not([type="checkbox"]), select { width: 100%; min-height: 40px; padding: 8
 }
 @media (max-height: 640px) {
   .app-frame:has(#gameView:not([hidden])) { grid-template-rows: 50px minmax(0, 1fr) 30px; }
-  main:has(#gameView:not([hidden])) { padding-top: 6px; padding-bottom: 6px; }
-  .game-view:not([hidden]) { gap: 7px; }
-  .game-view:not([hidden]) .game-panel { padding: 8px; }
+  main:has(#gameView:not([hidden])) { padding-top: 2px; padding-bottom: 6px; }
+  .game-view:not([hidden]) { gap: 6px; }
+  .game-view:not([hidden]) .game-panel { padding: 6px; }
+  .game-view:not([hidden]) .game-info { padding: 4px 8px; }
+  .game-view:not([hidden]) .game-rule-details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
   .game-view:not([hidden]) .game-panel h2,
   .game-view:not([hidden]) .game-panel h3 { margin-bottom: 6px; }
-  .game-view:not([hidden]) .game-score { gap: 3px; padding: 6px; }
+  .game-view:not([hidden]) .game-score { gap: 2px; padding: 6px; }
   .game-view:not([hidden]) .game-score-remaining { font-size: 22px; }
-  .game-view:not([hidden]) .game-current-turn { padding: 6px; }
+  .game-view:not([hidden]) .game-checkout-route { min-height: 24px; margin-top: 0; }
+  .game-view:not([hidden]) .game-checkout-route span { min-height: 24px; padding: 2px 6px; font-size: 11px; }
+  .game-view:not([hidden]) .game-current-turn { padding: 4px; }
   .game-view:not([hidden]) .game-key { min-height: 34px; }
+  .game-view:not([hidden]) .game-keypad,
+  .game-view:not([hidden]) .game-controls { --key-min-height: 34px; --key-height: max(var(--key-min-height), min(calc((100cqw - 24px) / 7), calc((100vh - 474px) / 4))); }
   .game-view:not([hidden]) .game-keypad { gap: 4px; margin-top: 4px; }
   .game-view:not([hidden]) .game-controls { gap: 4px; margin-top: 5px; }
   .game-view:not([hidden]) .game-darts { margin: 5px 0; }
+}
+@media (max-width: 360px) {
+  .game-view:not([hidden]) .game-checkout-route { flex-wrap: nowrap; gap: 2px; }
+  .game-view:not([hidden]) .game-checkout-route span { min-height: 24px; padding: 2px 4px; font-size: 11px; white-space: nowrap; }
 }

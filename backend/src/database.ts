@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { config } from './config.js';
+import { CHECKOUT_ROUTE_SEED } from './checkout-routes.js';
 import { DEFAULT_GENERAL_SETTINGS } from './settings.js';
 
 export const database = new Pool({
@@ -33,6 +34,16 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
       CREATE TABLE IF NOT EXISTS schema_migrations (
         migration_id TEXT PRIMARY KEY,
         applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS checkout_routes (
+        score SMALLINT NOT NULL CHECK (score BETWEEN 2 AND 170),
+        darts_required SMALLINT NOT NULL CHECK (darts_required BETWEEN 1 AND 3),
+        route JSONB NOT NULL CHECK (
+          jsonb_typeof(route) = 'array'
+          AND jsonb_array_length(route) = darts_required
+        ),
+        PRIMARY KEY (score, darts_required)
       );
 
       ALTER TABLE tournaments
@@ -573,6 +584,16 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
       ) AS members
       ON CONFLICT (tournament_id, person_id) DO NOTHING;
     `);
+    await client.query(
+      `INSERT INTO checkout_routes (score, darts_required, route)
+       SELECT (item->>'score')::SMALLINT,
+              (item->>'dartsRequired')::SMALLINT,
+              item->'route'
+       FROM jsonb_array_elements($1::jsonb) AS items(item)
+       ON CONFLICT (score, darts_required)
+       DO UPDATE SET route = EXCLUDED.route`,
+      [JSON.stringify(CHECKOUT_ROUTE_SEED)],
+    );
     await client.query(
       'INSERT INTO general_settings (id, settings) VALUES (1, $1::jsonb) ON CONFLICT (id) DO NOTHING',
       [JSON.stringify(DEFAULT_GENERAL_SETTINGS)],

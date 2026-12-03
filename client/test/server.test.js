@@ -290,8 +290,8 @@ test('opening a match starts its game view and submits a complete visit with the
   const snapshot = {
     currentSet: 1, currentLeg: 1, currentEntryId: 'entry-a', currentPlayerId: 'person-a',
     legStartingEntryId: 'entry-a',
-    remainingScores: { 'entry-a': 501, 'entry-b': 501 },
-    openedEntries: { 'entry-a': true, 'entry-b': true },
+    remainingScores: { 'entry-a': 100, 'entry-b': 100 },
+    openedEntries: { 'entry-a': true, 'entry-b': false },
     nextTeamPlayerIds: { 'entry-a': 'person-a', 'entry-b': 'person-b' },
     setsWon: { 'entry-a': 0, 'entry-b': 0 },
     legsWon: { 'entry-a': 0, 'entry-b': 0 },
@@ -313,6 +313,10 @@ test('opening a match starts its game view and submits a complete visit with the
       },
       snapshot, visits: revision >= 2 ? [visit] : [],
       lastVisits: revision >= 2 ? [visit] : [], winnerEntryId: null,
+      checkoutRoutes: [
+        { score: 80, dartsRequired: 2, route: ['T20', 'D10'] },
+        { score: 100, dartsRequired: 2, route: ['T20', 'D20'] },
+      ],
       statistics: match.parties.map((party) => ({
         tournamentEntryId: party.id, points: 0, darts: 0,
         average: party.id === 'entry-a' ? 42.5 : null,
@@ -388,6 +392,9 @@ test('opening a match starts its game view and submits a complete visit with the
   assert.doesNotMatch(elements.gameContent.innerHTML, /99\.99|Statistik|Letzte Aufnahmen|Dart auswählen/);
   assert.match(elements.gameContent.innerHTML, /class="game-current-turn"><strong>Ada<\/strong> ist an der Reihe/);
   assert.match(elements.gameContent.innerHTML, /class="game-score-name">Team Ada<\/strong>/);
+  assert.match(elements.gameContent.innerHTML, /class="game-checkout-route"[^>]+aria-label="Checkout-Weg: T20, D20"[\s\S]*<span>T20<\/span><span>D20<\/span>/);
+  assert.equal((elements.gameContent.innerHTML.match(/class="game-checkout-route"/g) || []).length, 2);
+  assert.match(elements.gameContent.innerHTML, /<div class="game-checkout-route" aria-hidden="true"><\/div>/);
   const emptyDarts = elements.gameContent.innerHTML.match(/<div class="game-darts">([\s\S]*?)<\/div>/);
   assert.ok(emptyDarts);
   assert.equal(emptyDarts[1], '');
@@ -401,11 +408,16 @@ test('opening a match starts its game view and submits a complete visit with the
   assert.match(elements.gameContent.innerHTML, /class="game-dart is-selected" data-action="select-current-dart"/);
   elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'number', value: '20' } }) } });
   assert.match(elements.gameContent.innerHTML, /class="game-darts"><button[^>]+>S20<\/button><\/div>/);
+  assert.match(elements.gameContent.innerHTML, /aria-label="Checkout-Weg: T20, D10"[\s\S]*<span>T20<\/span><span>D10<\/span>/);
   elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'select-current-dart', index: '0' } }) } });
   elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'number', value: '0' } }) } });
+  assert.match(elements.gameContent.innerHTML, /aria-label="Checkout-Weg: T20, D20"[\s\S]*<span>T20<\/span><span>D20<\/span>/);
   assert.equal((elements.gameContent.innerHTML.match(/data-action="select-current-dart"/g) || []).length, 1);
   for (let index = 1; index < 3; index += 1) {
     elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'number', value: '0' } }) } });
+    if (index === 1) {
+      assert.match(elements.gameContent.innerHTML, /<div class="game-checkout-route" aria-hidden="true"><\/div>/);
+    }
   }
   await new Promise((resolve) => setImmediate(resolve));
   const visitRequest = requests.find((request) => request.url.endsWith('/visits'));

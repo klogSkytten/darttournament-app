@@ -200,6 +200,15 @@ async function buildGamePayload(client: PoolClient, match: MatchContext) {
   const parties = await getParties(client, match.id);
   const state = await loadGameState(client, match);
   const replay = replayGame(getRules(match), parties, state.setup, state.visits);
+  const checkoutRouteResult = await client.query<{
+    score: number;
+    darts_required: number;
+    route: string[];
+  }>(
+    `SELECT score, darts_required, route
+     FROM checkout_routes
+     ORDER BY score, darts_required`,
+  );
   return {
     match: {
       id: match.id,
@@ -224,6 +233,11 @@ async function buildGamePayload(client: PoolClient, match: MatchContext) {
       visits: replay.visits,
       lastVisits: currentVisitPayload(replay.visits),
       statistics: getStatistics(replay.snapshot, parties),
+      checkoutRoutes: checkoutRouteResult.rows.map((route) => ({
+        score: Number(route.score),
+        dartsRequired: Number(route.darts_required),
+        route: route.route,
+      })),
       winnerEntryId: replay.snapshot.winnerEntryId,
     },
   };

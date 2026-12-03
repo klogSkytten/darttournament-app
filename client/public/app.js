@@ -432,12 +432,38 @@ function renderGame() {
     const averageText = partyAverage === null || partyAverage === undefined
       ? '–' : Number(partyAverage).toFixed(2);
     const lastVisit = lastVisitsByEntry.get(party.id);
+    const remainingScore = Number(snapshot.remainingScores[party.id]);
+    const hasActiveDraft = currentGame.status === 'playing'
+      && correctionTurn === null
+      && party.id === currentEntryId;
+    const availableDarts = hasActiveDraft ? Math.max(0, 3 - currentDraft.length) : 3;
+    const draftOutcome = hasActiveDraft && currentDraft.length
+      ? inspectDarts(currentDraft, remainingScore, snapshot.openedEntries?.[party.id])
+      : null;
+    const checkoutScore = hasActiveDraft
+      && currentDraft.length
+      && snapshot.openedEntries?.[party.id]
+      ? currentDraft.reduce((score, dart) => score - dartPoints(dart), remainingScore)
+      : remainingScore;
+    const checkoutRoute = snapshot.openedEntries?.[party.id]
+      && !['awaiting_confirmation', 'completed'].includes(currentGame.status)
+      && !['bust', 'checkout'].includes(draftOutcome?.status)
+      ? (currentGame.checkoutRoutes || [])
+        .filter((route) => Number(route.score) === checkoutScore
+          && Number(route.dartsRequired) <= availableDarts)
+        .sort((first, second) => Number(first.dartsRequired) - Number(second.dartsRequired))[0]
+      : null;
     const lastVisitButton = lastVisit ? `
       <button type="button" class="game-score-last-visit" data-action="correct-visit"
         data-turn="${lastVisit.turnNumber}" aria-label="Letzte Aufnahme von ${escapeHtml(partyName(party))} korrigieren">
         ${lastVisit.darts.map((dart) => `<span class="game-dart">${escapeHtml(displayDart(dart))}</span>`).join('')}
         ${lastVisit.wasBust ? '<span class="game-dart is-bust">Bust</span>' : ''}
       </button>` : '';
+    const checkoutRouteBadges = `<div class="game-checkout-route"${checkoutRoute
+      ? ` aria-label="Checkout-Weg: ${escapeHtml(checkoutRoute.route.join(', '))}"`
+      : ' aria-hidden="true"'}>${checkoutRoute
+        ? checkoutRoute.route.map((dart) => `<span>${escapeHtml(dart)}</span>`).join('')
+        : ''}</div>`;
     return `<div class="game-score${party.id === currentEntryId ? ' is-current' : ''}">
       <strong class="game-score-name">${escapeHtml(partyName(party))}</strong>
       <strong class="game-score-record">${snapshot.setsWon[party.id]} Sets - ${snapshot.legsWon[party.id]} Legs</strong>
@@ -445,8 +471,9 @@ function renderGame() {
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m4.93 4.93 14.14 14.14"></path></svg>
         <span>${averageText}</span>
       </span>
-      <strong class="game-score-remaining">${snapshot.remainingScores[party.id]}</strong>
+      <strong class="game-score-remaining">${remainingScore}</strong>
       ${lastVisitButton}
+      ${checkoutRouteBadges}
     </div>`;
   }).join('');
   const currentTurn = currentParty && currentMember
