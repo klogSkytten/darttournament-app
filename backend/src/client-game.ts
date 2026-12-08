@@ -318,6 +318,18 @@ async function finishRequest(
   }
 }
 
+async function ensureBoardAvailable(client: PoolClient, match: MatchContext) {
+  const activeMatch = await client.query(
+    `SELECT 1 FROM tournament_matches
+     WHERE tournament_id = $1 AND board_number = $2 AND status = 'in_progress' AND id <> $3
+     LIMIT 1`,
+    [match.tournament_id, match.board_number, match.id],
+  );
+  if (activeMatch.rowCount) {
+    throw new GameHttpError(409, 'BOARD_BUSY', 'Auf diesem Dartboard läuft bereits ein anderes Spiel.');
+  }
+}
+
 async function requireMatch(
   client: PoolClient,
   req: Request,
@@ -327,7 +339,7 @@ async function requireMatch(
 ) {
   if (!uuidPattern.test(matchId)) throw new GameHttpError(400, 'VALIDATION_ERROR', 'Die Spiel-ID ist ungültig.');
   const assignment = await lockGameSession(client, req);
-  return getMatchContext(
+  const match = await getMatchContext(
     client,
     matchId,
     assignment.tournamentId,
@@ -335,6 +347,10 @@ async function requireMatch(
     lock,
     allowCompleted,
   );
+  if (match.match_status === 'scheduled') {
+    await ensureBoardAvailable(client, match);
+  }
+  return match;
 }
 
 clientGameRouter.get('/api/client/matches/:matchId/game', async (req, res) => {
@@ -371,15 +387,7 @@ clientGameRouter.put('/api/client/matches/:matchId/start', async (req, res) => {
       || !parties.some((party) => party.id === bullOffWinnerEntryId)) {
       throw new GameHttpError(400, 'VALIDATION_ERROR', 'Bitte wähle die Gewinnerpartei des Bull-Offs aus.');
     }
-    const anotherActiveMatch = await transaction.query(
-      `SELECT 1 FROM tournament_matches
-       WHERE tournament_id = $1 AND board_number = $2 AND status = 'in_progress' AND id <> $3
-       LIMIT 1`,
-      [match.tournament_id, match.board_number, match.id],
-    );
-    if (anotherActiveMatch.rowCount) {
-      throw new GameHttpError(409, 'BOARD_BUSY', 'Auf diesem Dartboard läuft bereits ein anderes Spiel.');
-    }
+    await ensureBoardAvailable(transaction, match);
     const setup = { teamFirstThrowers, bullOffWinnerEntryId: bullOffWinnerEntryId || null };
     const replay = replayGame(getRules(match), parties, setup, []);
     const gameStatus = match.bull_out_rule === 'no_bullout' ? 'ready' : 'playing';
@@ -454,15 +462,7 @@ clientGameRouter.post('/api/client/matches/:matchId/visits', async (req, res) =>
     const visit = replay.visits[replay.visits.length - 1];
     if (!visit) throw new GameHttpError(400, 'INVALID_GAME_ACTION', 'Die Aufnahme konnte nicht berechnet werden.');
 
-    const anotherActiveMatch = await transaction.query(
-      `SELECT 1 FROM tournament_matches
-       WHERE tournament_id = $1 AND board_number = $2 AND status = 'in_progress' AND id <> $3
-       LIMIT 1`,
-      [match.tournament_id, match.board_number, match.id],
-    );
-    if (anotherActiveMatch.rowCount) {
-      throw new GameHttpError(409, 'BOARD_BUSY', 'Auf diesem Dartboard läuft bereits ein anderes Spiel.');
-    }
+    await ensureBoardAvailable(transaction, match);
     await transaction.query(
       `INSERT INTO tournament_match_visits
          (match_id, turn_number, set_number, leg_number, tournament_entry_id, person_id,

@@ -323,6 +323,12 @@ test('running tournament displays the assigned board match list', async () => {
   assert.match(cards[0], /<strong>&lt;Alex&gt;<\/strong>\s*<span class="match-card-score">2<\/span>\s*<span class="match-card-center">vs\.<\/span>\s*<span class="match-card-score">1<\/span>\s*<strong>Bea<\/strong>/);
   assert.match(cards[1], /<strong>Chris<\/strong>\s*<span class="match-card-score">1<\/span>\s*<span class="match-card-center">vs\.<\/span>\s*<span class="match-card-score">0<\/span>\s*<strong>Dana<\/strong>/);
   assert.match(cards[1], /class="match-card is-running"[^>]+data-match-id="match-8"/);
+  assert.match(cards[0], / disabled title="Ein anderes Spiel läuft bereits auf diesem Dartboard\."/);
+  assert.doesNotMatch(cards[1], / disabled/);
+  elements.matchList.handlers.click({ target: { closest: () => ({ disabled: true, dataset: { matchId: match.id } }) } });
+  assert.equal(elements.gameView.hidden, true);
+  context.renderMatches([match, setMatch]);
+  assert.doesNotMatch(elements.matchList.innerHTML, / disabled/);
   assert.match(elements.matchList.innerHTML, /&lt;Alex&gt;/);
   assert.doesNotMatch(elements.matchList.innerHTML, /<Alex>/);
   assert.doesNotMatch(elements.matchList.innerHTML, /Spiel 7|Gruppenphase|X01 501|Double Out/);
@@ -419,6 +425,10 @@ test('opening a match starts its game view and submits a complete visit with the
         game = gamePayload('playing', 2);
         return { ok: true, json: async () => ({ ok: true, data: game }) };
       }
+      if (url.endsWith('/visits/1')) {
+        game = gamePayload('playing', 3);
+        return { ok: true, json: async () => ({ ok: true, data: game }) };
+      }
       throw new Error(`Unexpected request: ${url}`);
     },
     console: { error() {} },
@@ -501,6 +511,33 @@ test('opening a match starts its game view and submits a complete visit with the
   assert.equal(cancelButton[1].replace(/<[^>]*>/g, '').trim(), '');
   assert.equal(confirmButton[1].replace(/<[^>]*>/g, '').trim(), '');
   elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'cancel-correction' } }) } });
+
+  game = gamePayload('awaiting_confirmation', 2);
+  game.game.winnerEntryId = 'entry-a';
+  game.game.visits[0].startScore = 40;
+  game.game.visits[0].darts = [{ kind: 'number', value: 20, multiplier: 2 }];
+  await context.openGame(match.id);
+  assert.match(elements.gameContent.innerHTML, /Spiel beendet/);
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'continue-correction' } }) } });
+  assert.match(elements.gameContent.innerHTML, /Aufnahme korrigieren/);
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'cancel-correction' } }) } });
+  assert.match(elements.gameContent.innerHTML, /Spiel beendet/);
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'continue-correction' } }) } });
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'number', value: '20' } }) } });
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'number', value: '5' } }) } });
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'number', value: '5' } }) } });
+  assert.match(elements.gameContent.innerHTML, />S20<\/button>[\s\S]*>S5<\/button>[\s\S]*>S5<\/button>/);
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'save-correction' } }) } });
+  await new Promise((resolve) => setImmediate(resolve));
+  const correctionRequest = requests.find((request) => request.url.endsWith('/visits/1'));
+  assert.equal(correctionRequest.options.method, 'PUT');
+  assert.deepEqual(JSON.parse(correctionRequest.options.body).darts, [
+    { kind: 'number', value: 20, multiplier: 1 },
+    { kind: 'number', value: 5, multiplier: 1 },
+    { kind: 'number', value: 5, multiplier: 1 },
+  ]);
+  assert.match(elements.gameContent.innerHTML, /<h2>Aufnahme<\/h2>/);
+  assert.doesNotMatch(elements.gameContent.innerHTML, /Spiel beendet/);
 
   elements.backToMatches.handlers.click();
   assert.equal(elements.tournamentCard.hidden, false);

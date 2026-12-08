@@ -210,6 +210,7 @@ function renderMatches(matches) {
     matchList.textContent = 'Diesem Dartboard sind derzeit keine Spiele zugewiesen.';
     return;
   }
+  const activeMatch = matches.find((match) => match.status === 'in_progress');
   matchList.innerHTML = `<div class="match-list">${matches.map((match) => {
     const participants = match.participants || [];
     const first = participants.find((participant) => participant.slot === 1);
@@ -223,7 +224,8 @@ function renderMatches(matches) {
     const secondName = second?.name || 'Teilnehmer 2';
     const firstScore = score(first);
     const secondScore = score(second);
-    return `<button type="button" class="match-card${match.status === 'in_progress' ? ' is-running' : ''}" data-match-id="${escapeHtml(match.id)}" aria-label="Spiel öffnen: ${escapeHtml(firstName)} ${scoreType} ${firstScore} gegen ${escapeHtml(secondName)} ${scoreType} ${secondScore}">
+    const unavailable = activeMatch && match.id !== activeMatch.id;
+    return `<button type="button" class="match-card${match.status === 'in_progress' ? ' is-running' : ''}" data-match-id="${escapeHtml(match.id)}" aria-label="Spiel öffnen: ${escapeHtml(firstName)} ${scoreType} ${firstScore} gegen ${escapeHtml(secondName)} ${scoreType} ${secondScore}"${unavailable ? ' disabled title="Ein anderes Spiel läuft bereits auf diesem Dartboard."' : ''}>
       <strong>${escapeHtml(firstName)}</strong>
       <span class="match-card-score">${firstScore}</span>
       <span class="match-card-center">vs.</span>
@@ -244,8 +246,8 @@ async function loadAssignedMatches() {
       await refreshCurrentGame();
     } else if (!currentMatchId && autoResumeGame) {
       const resumeId = storedGameId();
-      const resumeMatch = result.data.matches.find((match) => match.id === resumeId)
-        || result.data.matches.find((match) => match.status === 'in_progress');
+      const resumeMatch = result.data.matches.find((match) => match.status === 'in_progress')
+        || result.data.matches.find((match) => match.id === resumeId);
       if (resumeMatch) await openGame(resumeMatch.id);
     }
   } catch (error) {
@@ -258,11 +260,13 @@ async function loadAssignedMatches() {
 
 matchList.addEventListener('click', (event) => {
   const button = event.target.closest?.('[data-match-id]');
-  if (button) void openGame(button.dataset.matchId);
+  if (button && !button.disabled) void openGame(button.dataset.matchId);
 });
 
 backToMatches.addEventListener('click', () => {
   closeGameView();
+  matchList.textContent = 'Spiele werden geladen …';
+  void loadAssignedMatches();
 });
 
 function requestHeaders() {
@@ -374,7 +378,9 @@ function beginDart(dart) {
   const configuredNoBullOff = currentGame?.status === 'ready'
     && currentMatch?.rules.bullOutRule === 'no_bullout'
     && currentGame.setup?.teamFirstThrowers;
-  if (!currentGame || (currentGame.status !== 'playing' && !configuredNoBullOff) || gameBusy || pendingVisit) return;
+  if (!currentGame || gameBusy || pendingVisit
+    || (currentGame.status !== 'playing' && !configuredNoBullOff
+      && !(correctionTurn !== null && currentGame.status === 'awaiting_confirmation'))) return;
   if (correctionTurn !== null) {
     if (selectedCorrectionDart < currentDraft.length) currentDraft[selectedCorrectionDart] = dart;
     else if (currentDraft.length < 3) currentDraft.push(dart);
@@ -569,7 +575,7 @@ function renderGame() {
     <section class="game-panel">
       <h2>Spiel beendet</h2>
       <p class="game-result">${escapeHtml(partyName(winnerParty))} hat gewonnen.</p>
-      <div class="game-actions"><button type="button" class="button button-secondary" data-action="continue-correction">Korrektur</button><button type="button" class="button button-primary" data-action="complete-game"${gameBusy ? ' disabled' : ''}>Abschließen</button></div>
+      <div class="game-actions game-result-actions"><button type="button" class="button button-secondary" data-action="continue-correction"${gameBusy ? ' disabled' : ''}>Korrektur</button><button type="button" class="button button-primary" data-action="complete-game"${gameBusy ? ' disabled' : ''}>Abschließen</button></div>
     </section>` : '';
   const bullCorrection = currentGame.status === 'playing' && !currentGame.visits.length
     && currentMatch.rules.bullOutRule !== 'no_bullout' ? `
