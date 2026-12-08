@@ -5,8 +5,32 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import test from 'node:test';
 import { Pool } from 'pg';
+import { plannedMatchCount } from '../dist/match-schedule.js';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+
+test('planned match count includes group games and all future placement brackets', () => {
+  const draw = {
+    version: 1,
+    configuration: {
+      groupPhaseEnabled: true, groupCount: 4, gamesPerPair: 2, qualifierCount: 16,
+      placementPhaseEnabled: true, placementGames: true, luckyLosers: true,
+    },
+    groups: Array.from({ length: 4 }, () => Array(5).fill('entry')),
+    directBracketEntries: null,
+    brackets: {
+      endRound: Array(16).fill({ type: 'additional', index: 1 }),
+      luckyLosers: Array(4).fill({ type: 'lucky', index: 1 }),
+    },
+  };
+  assert.equal(plannedMatchCount(draw), 116);
+  draw.configuration.placementGames = false;
+  assert.equal(plannedMatchCount(draw), 99);
+  draw.configuration.groupPhaseEnabled = false;
+  draw.configuration.placementGames = true;
+  draw.directBracketEntries = ['a', null, 'b', 'c', 'd', 'e', null, null];
+  assert.equal(plannedMatchCount(draw), 5);
+});
 
 test('renaming a reused team preserves its identity and rolls back name conflicts', {
   skip: !testDatabaseUrl && 'Set TEST_DATABASE_URL to run PostgreSQL integration tests.',
@@ -328,6 +352,7 @@ test('renaming a reused team preserves its identity and rolls back name conflict
     }));
     assert.deepEqual(boardMatchLists.map((list) => list.data.matches.map((match) => match.matchNumber)), [[1, 3, 5], [2, 4, 6]]);
     assert.ok(boardMatchLists.every((list) => list.data.boardNumber === list.session.boardNumber));
+    assert.ok(boardMatchLists.every((list) => list.data.totalMatches === 10));
     assert.equal(boardMatchLists[0].data.matches[0].rules.startingScore, 301);
     assert.equal((await fetch(`${base}/api/client/matches`)).status, 401);
     const firstMatch = savedMatches.data.matches[0];
@@ -436,6 +461,13 @@ test('renaming a reused team preserves its identity and rolls back name conflict
     const initialGameResponse = await fetch(`${gamePath}/game`, { headers: gameHeaders });
     assert.equal(initialGameResponse.status, 200);
     const initialGame = (await initialGameResponse.json()).data;
+    for (const party of initialGame.match.parties) {
+      for (const member of party.members) {
+        assert.equal(typeof member.firstName, 'string');
+        assert.equal(typeof member.lastName, 'string');
+        assert.equal(member.name, `${member.firstName} ${member.lastName}`);
+      }
+    }
     const blockedMatch = matchesAfterReduction.data.matches.find((match) => match.status === 'scheduled');
     const blockedGameResponse = await fetch(`${base}/api/client/matches/${blockedMatch.id}/game`, {
       headers: gameHeaders,
@@ -567,10 +599,11 @@ test('renaming a reused team preserves its identity and rolls back name conflict
        WHERE tournament_id = $1 AND board_number = 1`,
       [runningTournament.id],
     );
+    const nextSessionId = randomUUID();
     const nextResponse = await fetch(`${base}/api/client/session`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ sessionId: nextSessionId }),
     });
     assert.equal(nextResponse.status, 201);
     assert.equal((await nextResponse.json()).data.boardNumber, 1);
@@ -585,6 +618,41 @@ test('renaming a reused team preserves its identity and rolls back name conflict
     assert.equal((await fetch(`${base}/api/client/matches`, {
       headers: { Cookie: replacementCookie },
     })).status, 401);
+
+    const nextHeaders = {
+      'Content-Type': 'application/json', Cookie: nextCookie, 'X-Client-Session': nextSessionId,
+    };
+    const restoredCheckout = await fetch(`${gamePath}/visits/3`, {
+      method: 'PUT',
+      headers: nextHeaders,
+      body: JSON.stringify({
+        expectedRevision: correctionBody.data.game.revision,
+        darts: [
+          { kind: 'number', value: 20, multiplier: 3 },
+          { kind: 'number', value: 11, multiplier: 3 },
+          { kind: 'number', value: 14, multiplier: 2 },
+        ],
+      }),
+    });
+    const restoredCheckoutBody = await restoredCheckout.json();
+    assert.equal(restoredCheckout.status, 200, JSON.stringify(restoredCheckoutBody));
+    const completeResponse = await fetch(`${gamePath}/complete`, {
+      method: 'POST',
+      headers: nextHeaders,
+      body: JSON.stringify({ expectedRevision: restoredCheckoutBody.data.game.revision }),
+    });
+    const completed = await completeResponse.json();
+    assert.equal(completeResponse.status, 200, JSON.stringify(completed));
+    const adminMatches = await (await fetch(`${base}/api/tournaments/${runningTournament.id}/matches`)).json();
+    const completedMatch = adminMatches.data.matches.find((match) => match.id === activeMatch.id);
+    assert.equal(completedMatch.status, 'completed');
+    assert.equal(completedMatch.winnerEntryId, activeMatch.participants[0].tournamentEntryId);
+    assert.deepEqual(completedMatch.participants.map(({ setsWon, legsWon }) => [setsWon, legsWon]), [[1, 1], [0, 0]]);
+    const afterCompletion = await (await fetch(`${base}/api/client/matches`, {
+      headers: { Cookie: nextCookie },
+    })).json();
+    assert.equal(afterCompletion.data.totalMatches, 10);
+    assert.ok(!afterCompletion.data.matches.some((match) => match.id === activeMatch.id));
 
     await admin.query(`UPDATE "${schema}".tournaments SET status = 'finished' WHERE id = $1`, [runningTournament.id]);
     const largeTournament = (await post('/api/tournaments', { name: 'Large group' })).data;

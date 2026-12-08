@@ -6,6 +6,7 @@ import { bootstrapDatabase, cleanupLocalData, database, resetDatabase } from './
 import { parseGeneralSettings } from './settings.js';
 import { clientRouter, lockClientTournament, problem } from './clients.js';
 import { clientGameRouter } from './client-game.js';
+import type { DrawSeed, TournamentDraw } from './match-schedule.js';
 
 const app = express();
 
@@ -81,26 +82,6 @@ async function ensureTournamentEntryIsUnique({ tournamentId, personId, teamId }:
   }
 }
 
-type DrawSeed = { type: 'group'; groupIndex: number; place: number }
-  | { type: 'additional' | 'lucky'; index: number };
-type TournamentDraw = {
-  version: 1;
-  configuration: {
-    groupPhaseEnabled: boolean;
-    groupCount: number;
-    gamesPerPair: number;
-    qualifierCount: number;
-    placementPhaseEnabled: boolean;
-    placementGames: boolean;
-    luckyLosers: boolean;
-  };
-  groups: string[][] | null;
-  directBracketEntries: (string | null)[] | null;
-  brackets: {
-    endRound: (DrawSeed | null)[] | null;
-    luckyLosers: (DrawSeed | null)[] | null;
-  };
-};
 type TournamentMatchRules = {
   setsToWin: number;
   legsToWin: number;

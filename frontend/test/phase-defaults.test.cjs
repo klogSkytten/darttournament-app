@@ -74,8 +74,76 @@ async function createApp() {
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
   vm.runInContext(source, context);
   await new Promise((resolve) => setImmediate(resolve));
-  return { context, responses, requests, elements, documentHandlers };
+  return { context, responses, requests, elements, selectors, documentHandlers };
 }
+
+test('client results refresh in place without disturbing an open result dialog', async () => {
+  const { context, responses, requests, elements, selectors } = await createApp();
+  const section = selectors['[data-step-content]'];
+  const dialog = { open: false };
+  elements.matchResultDialog = dialog;
+  section.innerHTML = 'existing view and inputs';
+  let resultElement = null;
+  const button = {
+    dataset: { matchId: 'match' },
+    querySelector: () => resultElement,
+    appendChild: (element) => { resultElement = element; }
+  };
+  section.querySelectorAll = () => [button];
+  context.document.createElement = () => ({ textContent: '' });
+  const updated = {
+    id: 'match', winnerEntryId: 'a',
+    participants: [{ setsWon: 1, legsWon: 3 }, { setsWon: 0, legsWon: 1 }]
+  };
+  responses['/api/tournaments/t/matches'] = { matches: [updated], activePhase: null };
+  vm.runInContext(`
+    state.currentTournamentId = 't';
+    state.currentTournamentStatus = 'running';
+    state.activeView = 3;
+    state.currentStep = 10;
+    state.tournamentMatches = [];
+  `, context);
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.equal(resultElement.textContent, 'Sets 1:0 · Legs 3:1');
+  assert.equal(section.innerHTML, 'existing view and inputs');
+  const requestCount = requests.length;
+  dialog.open = true;
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.equal(requests.length, requestCount);
+
+  dialog.open = false;
+  let resolveResponse;
+  context.fetch = () => new Promise((resolve) => { resolveResponse = resolve; });
+  const pending = vm.runInContext('refreshTournamentMatches()', context);
+  dialog.open = true;
+  resolveResponse({
+    ok: true, json: async () => ({ ok: true, data: { matches: [], activePhase: null } })
+  });
+  await pending;
+  assert.equal(vm.runInContext('state.tournamentMatches.length', context), 1);
+  assert.equal(resultElement.textContent, 'Sets 1:0 · Legs 3:1');
+  assert.equal(section.innerHTML, 'existing view and inputs');
+});
+
+test('match refresh ignores a response superseded by a newer data load', async () => {
+  const { context } = await createApp();
+  vm.runInContext(`
+    state.currentTournamentId = 't';
+    state.currentTournamentStatus = 'running';
+    state.activeView = 3;
+    state.currentStep = 10;
+    state.tournamentMatches = [{ id: 'current' }];
+  `, context);
+  let resolveResponse;
+  context.fetch = () => new Promise((resolve) => { resolveResponse = resolve; });
+  const pending = vm.runInContext('refreshTournamentMatches()', context);
+  vm.runInContext('matchDataGeneration += 1', context);
+  resolveResponse({
+    ok: true, json: async () => ({ ok: true, data: { matches: [{ id: 'stale' }] } })
+  });
+  await pending;
+  assert.equal(vm.runInContext('state.tournamentMatches[0].id', context), 'current');
+});
 
 test('phase defaults follow participant count at qualifier boundaries', async () => {
   const { context } = await createApp();
@@ -555,6 +623,23 @@ test('match numbers are padded to the total schedule width without the Spiel pre
   );
   assert.ok(markup.includes('<span class="match-number">05</span>'));
   assert.doesNotMatch(markup, /class="match-number">Spiel/);
+});
+
+test('the full schedule includes future brackets when determining match-number width', async () => {
+  const { context } = await createApp();
+  const total = vm.runInContext(`
+    state.currentTournamentId = 't';
+    state.entries = Array.from({ length: 20 }, (_, id) => ({ id, tournament_id: 't' }));
+    resetPhaseDefaults(20);
+    state.configuration.groupCount = '4';
+    state.configuration.gamesPerPair = '2';
+    state.configuration.qualifierCount = '16';
+    state.configuration.placementGames = true;
+    state.configuration.luckyLosers = true;
+    state.drawGroups = Array.from({ length: 4 }, (_, index) => state.entries.slice(index * 5, index * 5 + 5));
+    buildMatchSchedule().length;
+  `, context);
+  assert.equal(total, 116);
 });
 
 test('group schedule avoids consecutive games for the same participant when possible', async () => {

@@ -3,6 +3,8 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import type { PoolClient } from 'pg';
 import { database } from './database.js';
+import { plannedMatchCount } from './match-schedule.js';
+import type { TournamentDraw } from './match-schedule.js';
 
 export const clientRouter = Router();
 
@@ -83,6 +85,15 @@ clientRouter.get('/api/client/matches', async (req, res) => {
       await client.query('ROLLBACK');
       return problem(res, 401, 'CLIENT_UNAUTHORIZED', 'Die Client-Zuordnung ist nicht mehr gültig.');
     }
+    const tournamentResult = await client.query<{ draw: TournamentDraw | null; status: string }>(
+      'SELECT draw, status FROM tournaments WHERE id = $1',
+      [currentAssignment.tournamentId],
+    );
+    const tournament = tournamentResult.rows[0];
+    if (!tournament || (tournament.status === 'running' && !tournament.draw)) {
+      throw new Error('Running tournament has no saved draw');
+    }
+    const totalMatches = tournament.draw ? plannedMatchCount(tournament.draw) : 0;
     const result = await client.query(
       `SELECT
          tm.id, tm.match_number, tm.round_number, tm.status AS match_status,
@@ -150,7 +161,7 @@ clientRouter.get('/api/client/matches', async (req, res) => {
     await client.query('COMMIT');
     return res.json({
       ok: true,
-      data: { boardNumber: currentAssignment.boardNumber, matches: [...matchesById.values()] },
+      data: { boardNumber: currentAssignment.boardNumber, totalMatches, matches: [...matchesById.values()] },
     });
   } catch (error) {
     await rollback(client);

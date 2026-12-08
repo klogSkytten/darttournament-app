@@ -40,6 +40,10 @@ rejected if it would leave fewer boards than active games. Clients retrieve
 only their own board's matches through the authenticated client API. While a
 game is in progress, other games on that board cannot be opened until it is
 completed.
+The client API also returns the total number of planned tournament matches,
+including future brackets, so match numbers use the same zero-padding as the
+admin schedule. Confirmed client results are persisted in the tournament
+results and refreshed in the open admin schedule without replacing its dialog.
 
 An assigned client can register individual players or form teams until the
 tournament starts. The backend checks the assignment and tournament status

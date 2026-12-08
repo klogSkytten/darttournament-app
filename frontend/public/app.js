@@ -2335,10 +2335,8 @@ function renderMatchSchedule(matches) {
   const matchRecords = new Map(state.tournamentMatches.map((match) => [match.matchNumber, match]));
   return `<ol class="match-table" aria-label="Spielplan">${matches.map((match) => {
     const record = matchRecords.get(match.number);
-    const participants = record?.participants || [];
-    const result = record?.winnerEntryId && participants.length === 2
-      ? `<span class="match-result">Sets ${participants[0].setsWon}:${participants[1].setsWon} · Legs ${participants[0].legsWon}:${participants[1].legsWon}</span>`
-      : '';
+    const resultText = matchResultText(record);
+    const result = resultText ? `<span class="match-result">${escapeHtml(resultText)}</span>` : '';
     const content = `
       <span class="match-number">${formatMatchNumber(match.number, matches.length)}</span>
       <span class="match-phase">${escapeHtml(match.phase)} · ${escapeHtml(match.label)}</span>
@@ -2349,6 +2347,13 @@ function renderMatchSchedule(matches) {
       ? `<button class="match-row-action" type="button" data-match-id="${escapeHtml(record.id)}" aria-label="Ergebnis von Spiel ${formatMatchNumber(match.number, matches.length)} bearbeiten">${content}</button>`
       : `<div class="match-row-static">${content}</div>`}</li>`;
   }).join('')}</ol>`;
+}
+
+function matchResultText(record) {
+  const participants = record?.participants || [];
+  return record?.winnerEntryId && participants.length === 2
+    ? `Sets ${participants[0].setsWon}:${participants[1].setsWon} · Legs ${participants[0].legsWon}:${participants[1].legsWon}`
+    : '';
 }
 
 function formatMatchNumber(number, totalMatches) {
@@ -2425,7 +2430,9 @@ function applyTournamentPhaseRules(phase) {
   }
 }
 
+let matchDataGeneration = 0;
 async function loadTournamentMatches() {
+  matchDataGeneration += 1;
   if (!state.currentTournamentId) {
     state.tournamentMatches = [];
     state.activeTournamentPhase = null;
@@ -2437,6 +2444,51 @@ async function loadTournamentMatches() {
   state.tournamentMatches = result.data.matches || [];
   state.activeTournamentPhase = result.data.activePhase || null;
   applyTournamentPhaseRules(state.activeTournamentPhase);
+}
+
+let matchRefreshPending = false;
+let matchRefreshFailed = false;
+async function refreshTournamentMatches() {
+  const tournamentId = state.currentTournamentId;
+  const dialog = document.getElementById('matchResultDialog');
+  if (matchRefreshPending || !tournamentId || state.activeView !== 3 || state.currentStep !== 10
+    || state.currentTournamentStatus !== 'running' || dialog?.open) return;
+  matchRefreshPending = true;
+  const generation = dataGeneration;
+  const matchGeneration = matchDataGeneration;
+  try {
+    const result = await apiRequest(`/api/tournaments/${encodeURIComponent(tournamentId)}/matches`);
+    if (generation !== dataGeneration || matchGeneration !== matchDataGeneration
+      || state.currentTournamentId !== tournamentId || state.activeView !== 3 || state.currentStep !== 10
+      || state.currentTournamentStatus !== 'running' || document.getElementById('matchResultDialog')?.open) return;
+    if (!Array.isArray(result.data?.matches)) throw new Error('Die Spielliste hat ein ungültiges Format.');
+    matchRefreshFailed = false;
+    state.tournamentMatches = result.data.matches;
+    state.activeTournamentPhase = result.data.activePhase || null;
+    const records = new Map(state.tournamentMatches.map((match) => [match.id, match]));
+    stepContentElement.querySelectorAll('.match-table [data-match-id]').forEach((button) => {
+      const text = matchResultText(records.get(button.dataset.matchId));
+      let resultElement = button.querySelector('.match-result');
+      if (!text) {
+        resultElement?.remove();
+      } else {
+        if (!resultElement) {
+          resultElement = document.createElement('span');
+          resultElement.className = 'match-result';
+          button.appendChild(resultElement);
+        }
+        if (resultElement.textContent !== text) resultElement.textContent = text;
+      }
+    });
+  } catch (error) {
+    console.error('Could not synchronize tournament matches:', error);
+    if (!matchRefreshFailed) {
+      showNotice('Die Spielergebnisse konnten nicht aktualisiert werden.', 'error');
+      matchRefreshFailed = true;
+    }
+  } finally {
+    matchRefreshPending = false;
+  }
 }
 
 function openMatchResultDialog(matchId) {
@@ -3553,3 +3605,4 @@ window.setInterval(refreshHeaderStatuses, 15000);
 window.setInterval(refreshClientStatus, 5000);
 window.setInterval(refreshClientConnections, 5000);
 window.setInterval(refreshParticipants, 5000);
+window.setInterval(refreshTournamentMatches, 2000);

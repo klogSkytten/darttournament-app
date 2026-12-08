@@ -287,6 +287,7 @@ test('running tournament displays the assigned board match list', async () => {
   const setMatch = {
     ...match,
     id: 'match-8',
+    matchNumber: 8,
     status: 'scheduled',
     rules: { ...match.rules, setsToWin: 2 },
     participants: [
@@ -305,7 +306,7 @@ test('running tournament displays the assigned board match list', async () => {
         '/api/ready': { ok: true, json: async () => ({ ok: true, checks: { database: 'ok' } }) },
         '/api/client/tournament': { ok: true, json: async () => ({ ok: true, data: tournament }) },
         '/api/client/session': { ok: true, json: async () => ({ ok: true, data: { tournament, boardNumber: 2 } }) },
-        '/api/client/matches': { ok: true, json: async () => ({ ok: true, data: { boardNumber: 2, matches: [match, setMatch] } }) },
+        '/api/client/matches': { ok: true, json: async () => ({ ok: true, data: { boardNumber: 2, totalMatches: 100, matches: [match, setMatch] } }) },
       };
       return responses[url];
     },
@@ -317,9 +318,12 @@ test('running tournament displays the assigned board match list', async () => {
   assert.equal(elements.gameMode.hidden, false);
   assert.equal(elements.matchListView.hidden, false);
   assert.equal(elements.gameView.hidden, true);
-  context.renderMatches([match, { ...setMatch, status: 'in_progress' }]);
+  context.renderMatches([match, { ...setMatch, status: 'in_progress' }], 100);
   const cards = elements.matchList.innerHTML.match(/<button[\s\S]*?<\/button>/g);
   assert.equal(cards.length, 2);
+  assert.match(cards[0], /aria-label="Spiel 007 öffnen:/);
+  assert.match(cards[0], /<span class="match-card-number" aria-hidden="true"[^>]*>007<\/span>/);
+  assert.match(cards[1], /<span class="match-card-number" aria-hidden="true"[^>]*>008<\/span>/);
   assert.match(cards[0], /<strong>&lt;Alex&gt;<\/strong>\s*<span class="match-card-score">2<\/span>\s*<span class="match-card-center">vs\.<\/span>\s*<span class="match-card-score">1<\/span>\s*<strong>Bea<\/strong>/);
   assert.match(cards[1], /<strong>Chris<\/strong>\s*<span class="match-card-score">1<\/span>\s*<span class="match-card-center">vs\.<\/span>\s*<span class="match-card-score">0<\/span>\s*<strong>Dana<\/strong>/);
   assert.match(cards[1], /class="match-card is-running"[^>]+data-match-id="match-8"/);
@@ -327,8 +331,9 @@ test('running tournament displays the assigned board match list', async () => {
   assert.doesNotMatch(cards[1], / disabled/);
   elements.matchList.handlers.click({ target: { closest: () => ({ disabled: true, dataset: { matchId: match.id } }) } });
   assert.equal(elements.gameView.hidden, true);
-  context.renderMatches([match, setMatch]);
+  context.renderMatches([match, setMatch], 99);
   assert.doesNotMatch(elements.matchList.innerHTML, / disabled/);
+  assert.match(elements.matchList.innerHTML, /class="match-card-number" aria-hidden="true"[^>]*>07<\/span>/);
   assert.match(elements.matchList.innerHTML, /&lt;Alex&gt;/);
   assert.doesNotMatch(elements.matchList.innerHTML, /<Alex>/);
   assert.doesNotMatch(elements.matchList.innerHTML, /Spiel 7|Gruppenphase|X01 501|Double Out/);
@@ -346,10 +351,10 @@ test('opening a match starts its game view and submits a complete visit with the
     },
     parties: [
       { id: 'entry-a', slot: 1, name: 'Team Ada', members: [
-        { id: 'person-a', name: 'Ada', nickname: null },
-        { id: 'person-aa', name: 'Alex', nickname: null },
+        { id: 'person-a', name: 'Ada Test', firstName: 'Ada', lastName: 'Test', nickname: null },
+        { id: 'person-aa', name: 'Alex Aster', firstName: 'Alex', lastName: 'Aster', nickname: null },
       ] },
-      { id: 'entry-b', slot: 2, name: 'Bea', members: [{ id: 'person-b', name: 'Bea', nickname: null }] },
+      { id: 'entry-b', slot: 2, name: 'Bea', members: [{ id: 'person-b', name: 'Bea Berg', firstName: 'Bea', lastName: 'Berg', nickname: null }] },
     ],
   };
   const snapshot = {
@@ -408,8 +413,8 @@ test('opening a match starts its game view and submits a complete visit with the
         ok: true, data: { tournament, boardNumber: 1, activeSessionId: JSON.parse(options.body).sessionId }
       }) };
       if (url === '/api/client/matches') return { ok: true, json: async () => ({
-        ok: true, data: { boardNumber: 1, matches: [{
-          id: match.id, status: 'scheduled', participants: [
+        ok: true, data: { boardNumber: 1, totalMatches: 1, matches: [{
+          id: match.id, matchNumber: 1, status: 'scheduled', participants: [
             { slot: 1, name: 'Ada', setsWon: 0, legsWon: 0 },
             { slot: 2, name: 'Bea', setsWon: 0, legsWon: 0 },
           ]
@@ -461,6 +466,28 @@ test('opening a match starts its game view and submits a complete visit with the
   assert.doesNotMatch(elements.gameContent.innerHTML, /99\.99|Statistik|Letzte Aufnahmen|Dart auswählen/);
   assert.match(elements.gameContent.innerHTML, /class="game-current-turn"><strong>Ada<\/strong> ist an der Reihe/);
   assert.match(elements.gameContent.innerHTML, /class="game-score-name">Team Ada<\/strong>/);
+  const [ada, teammate] = match.parties[0].members;
+  const opponent = match.parties[1].members[0];
+  const originalMembers = [ada, teammate, opponent].map((member) => ({ ...member }));
+  ada.nickname = '<Ass>';
+  context.renderGame();
+  assert.match(elements.gameContent.innerHTML, /class="game-current-turn"><strong>&lt;Ass&gt;<\/strong> ist an der Reihe/);
+  ada.nickname = null;
+  Object.assign(opponent, { firstName: 'Ada', lastName: 'Berg', name: 'Ada Berg' });
+  context.renderGame();
+  assert.match(elements.gameContent.innerHTML, /class="game-current-turn"><strong>Ada T\.<\/strong> ist an der Reihe/);
+  Object.assign(teammate, { firstName: 'Ada', lastName: 'Thiel', name: 'Ada Thiel' });
+  context.renderGame();
+  assert.match(elements.gameContent.innerHTML, /class="game-current-turn"><strong>Ada Test<\/strong> ist an der Reihe/);
+  teammate.nickname = 'Alex';
+  opponent.nickname = 'Bea';
+  context.renderGame();
+  assert.match(elements.gameContent.innerHTML, /class="game-current-turn"><strong>Ada<\/strong> ist an der Reihe/);
+  Object.assign(ada, { firstName: 'Anna Maria', lastName: 'Test', name: 'Anna Maria Test' });
+  context.renderGame();
+  assert.match(elements.gameContent.innerHTML, /class="game-current-turn"><strong>Anna Maria<\/strong> ist an der Reihe/);
+  [ada, teammate, opponent].forEach((member, index) => Object.assign(member, originalMembers[index]));
+  context.renderGame();
   assert.match(elements.gameContent.innerHTML, /class="game-checkout-route"[^>]+aria-label="Checkout-Weg: T20, D20"[\s\S]*<span>T20<\/span><span>D20<\/span>/);
   assert.equal((elements.gameContent.innerHTML.match(/class="game-checkout-route"/g) || []).length, 2);
   assert.match(elements.gameContent.innerHTML, /<div class="game-checkout-route" aria-hidden="true"><\/div>/);
@@ -518,6 +545,22 @@ test('opening a match starts its game view and submits a complete visit with the
   game.game.visits[0].darts = [{ kind: 'number', value: 20, multiplier: 2 }];
   await context.openGame(match.id);
   assert.match(elements.gameContent.innerHTML, /Spiel beendet/);
+  assert.match(elements.gameContent.innerHTML, /Team Ada hat gewonnen\./);
+  game.game.winnerEntryId = 'entry-b';
+  context.renderGame();
+  assert.match(elements.gameContent.innerHTML, /Bea hat gewonnen\./);
+  opponent.nickname = '<Bea>';
+  context.renderGame();
+  assert.match(elements.gameContent.innerHTML, /&lt;Bea&gt; hat gewonnen\./);
+  Object.assign(opponent, { nickname: null, firstName: 'Ada', lastName: 'Berg', name: 'Ada Berg' });
+  context.renderGame();
+  assert.match(elements.gameContent.innerHTML, /Ada B\. hat gewonnen\./);
+  Object.assign(opponent, { lastName: 'Thiel', name: 'Ada Thiel' });
+  context.renderGame();
+  assert.match(elements.gameContent.innerHTML, /Ada Thiel hat gewonnen\./);
+  Object.assign(opponent, originalMembers[2]);
+  game.game.winnerEntryId = 'entry-a';
+  context.renderGame();
   elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'continue-correction' } }) } });
   assert.match(elements.gameContent.innerHTML, /Aufnahme korrigieren/);
   elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'cancel-correction' } }) } });
@@ -607,7 +650,7 @@ test('participant registration retains failed input and discards it on tournamen
       if (url === '/api/health') return { ok: true, json: async () => ({ status: 'ok', service: 'backend' }) };
       if (url === '/api/ready') return { ok: true, json: async () => ({ ok: true, checks: { database: 'ok' } }) };
       if (url === '/api/client/matches') {
-        return { ok: true, json: async () => ({ ok: true, data: { boardNumber: 1, matches: [] } }) };
+        return { ok: true, json: async () => ({ ok: true, data: { boardNumber: 1, totalMatches: 0, matches: [] } }) };
       }
       requests.push({ url, options });
       const [status, data] = responses.shift();

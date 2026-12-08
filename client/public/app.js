@@ -205,7 +205,7 @@ function renderEntries(entries) {
   }).join('')}</div>`;
 }
 
-function renderMatches(matches) {
+function renderMatches(matches, totalMatches) {
   if (!matches.length) {
     matchList.textContent = 'Diesem Dartboard sind derzeit keine Spiele zugewiesen.';
     return;
@@ -224,8 +224,10 @@ function renderMatches(matches) {
     const secondName = second?.name || 'Teilnehmer 2';
     const firstScore = score(first);
     const secondScore = score(second);
+    const number = String(match.matchNumber).padStart(Math.max(2, String(totalMatches).length), '0');
     const unavailable = activeMatch && match.id !== activeMatch.id;
-    return `<button type="button" class="match-card${match.status === 'in_progress' ? ' is-running' : ''}" data-match-id="${escapeHtml(match.id)}" aria-label="Spiel öffnen: ${escapeHtml(firstName)} ${scoreType} ${firstScore} gegen ${escapeHtml(secondName)} ${scoreType} ${secondScore}"${unavailable ? ' disabled title="Ein anderes Spiel läuft bereits auf diesem Dartboard."' : ''}>
+    return `<button type="button" class="match-card${match.status === 'in_progress' ? ' is-running' : ''}" data-match-id="${escapeHtml(match.id)}" aria-label="Spiel ${number} öffnen: ${escapeHtml(firstName)} ${scoreType} ${firstScore} gegen ${escapeHtml(secondName)} ${scoreType} ${secondScore}"${unavailable ? ' disabled title="Ein anderes Spiel läuft bereits auf diesem Dartboard."' : ''}>
+      <span class="match-card-number" aria-hidden="true" style="--match-number-digits: ${number.length}">${number}</span>
       <strong>${escapeHtml(firstName)}</strong>
       <span class="match-card-score">${firstScore}</span>
       <span class="match-card-center">vs.</span>
@@ -240,8 +242,13 @@ async function loadAssignedMatches() {
     const response = await fetch('/api/client/matches', { cache: 'no-store' });
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || 'Die Spiele konnten nicht geladen werden.');
-    if (!Array.isArray(result.data?.matches)) throw new Error('Die Spielliste hat ein ungültiges Format.');
-    renderMatches(result.data.matches);
+    if (!Array.isArray(result.data?.matches) || !Number.isSafeInteger(result.data.totalMatches)
+      || result.data.totalMatches < 0
+      || result.data.matches.some((match) => !Number.isSafeInteger(match.matchNumber)
+        || match.matchNumber < 1 || match.matchNumber > result.data.totalMatches)) {
+      throw new Error('Die Spielliste hat ein ungültiges Format.');
+    }
+    renderMatches(result.data.matches, result.data.totalMatches);
     if (currentMatchId && currentDraft.length === 0 && !gameBusy && Date.now() >= nextGameRefresh) {
       await refreshCurrentGame();
     } else if (!currentMatchId && autoResumeGame) {
@@ -302,6 +309,21 @@ function setGameError(error) {
 function partyName(party) {
   return party.name || party.members.map((member) => member.nickname
     ? `${member.name} (${member.nickname})` : member.name).join(' & ');
+}
+
+function currentPlayerName(member, parties) {
+  const nickname = member.nickname?.trim();
+  if (nickname) return nickname;
+  const normalize = (value) => value.normalize('NFC').toLocaleLowerCase('de-DE');
+  const firstName = normalize(member.firstName);
+  const initial = Array.from(member.lastName.normalize('NFC'))[0];
+  const sameFirstName = parties.flatMap((party) => party.members).filter((other) =>
+    other.id !== member.id && !other.nickname?.trim() && normalize(other.firstName) === firstName);
+  if (!sameFirstName.length) return member.firstName;
+  if (sameFirstName.some((other) => normalize(Array.from(other.lastName.normalize('NFC'))[0]) === normalize(initial))) {
+    return member.name;
+  }
+  return `${member.firstName} ${initial}.`;
 }
 
 function renderGameInfo(rules) {
@@ -524,8 +546,11 @@ function renderGame() {
     </div>`;
   }).join('');
   const currentTurn = currentParty && currentMember
-    ? currentMember.nickname || currentMember.name
+    ? currentPlayerName(currentMember, parties)
     : '';
+  const winnerName = winnerParty && (winnerParty.members.length === 1
+    ? currentPlayerName(winnerParty.members[0], parties)
+    : partyName(winnerParty));
   const currentTurnCard = currentTurn ? `
     <div class="game-current-turn"><strong>${escapeHtml(currentTurn)}</strong> ist an der Reihe</div>` : '';
   const correctionOutcome = correctionTurn === null ? null
@@ -574,7 +599,7 @@ function renderGame() {
   const result = currentGame.status === 'awaiting_confirmation' && correctionTurn === null ? `
     <section class="game-panel">
       <h2>Spiel beendet</h2>
-      <p class="game-result">${escapeHtml(partyName(winnerParty))} hat gewonnen.</p>
+      <p class="game-result">${escapeHtml(winnerName)} hat gewonnen.</p>
       <div class="game-actions game-result-actions"><button type="button" class="button button-secondary" data-action="continue-correction"${gameBusy ? ' disabled' : ''}>Korrektur</button><button type="button" class="button button-primary" data-action="complete-game"${gameBusy ? ' disabled' : ''}>Abschließen</button></div>
     </section>` : '';
   const bullCorrection = currentGame.status === 'playing' && !currentGame.visits.length

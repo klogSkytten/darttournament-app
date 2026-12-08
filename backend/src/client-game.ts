@@ -47,6 +47,10 @@ type MatchContext = {
   bull_out_rule: GameRules['bullOutRule'];
 };
 
+type ClientGameParty = Omit<GameParty, 'members'> & {
+  members: Array<GameParty['members'][number] & { firstName: string; lastName: string }>;
+};
+
 async function getMatchContext(
   client: PoolClient,
   matchId: string,
@@ -80,7 +84,7 @@ async function getMatchContext(
   return match;
 }
 
-async function getParties(client: PoolClient, matchId: string): Promise<GameParty[]> {
+async function getParties(client: PoolClient, matchId: string): Promise<ClientGameParty[]> {
   const entries = await client.query(
     `SELECT tmp.tournament_entry_id AS id, tmp.slot,
             COALESCE(team.name, NULLIF(person.nickname, ''), concat_ws(' ', person.first_name, person.last_name)) AS name
@@ -110,6 +114,8 @@ async function getParties(client: PoolClient, matchId: string): Promise<GamePart
       .map((member) => ({
         id: member.id as string,
         name: `${member.first_name} ${member.last_name}`,
+        firstName: member.first_name as string,
+        lastName: member.last_name as string,
         nickname: member.nickname as string | null,
       })),
   }));
@@ -221,6 +227,8 @@ async function buildGamePayload(client: PoolClient, match: MatchContext) {
         members: party.members.map((member) => ({
           id: member.id,
           name: member.name,
+          firstName: member.firstName,
+          lastName: member.lastName,
           nickname: member.nickname,
         })),
       })),
