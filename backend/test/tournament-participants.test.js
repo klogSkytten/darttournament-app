@@ -417,6 +417,121 @@ test('renaming a reused team preserves its identity and rolls back name conflict
     );
     assert.equal(retainedClient.rows[0].board_number, 1);
 
+    const activeSessionId = randomUUID();
+    const activeSession = await fetch(`${base}/api/client/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: activeCookie },
+      body: JSON.stringify({ sessionId: activeSessionId, claimSession: true }),
+    });
+    assert.equal(activeSession.status, 200);
+    const gamePath = `${base}/api/client/matches/${activeMatch.id}`;
+    const gameHeaders = {
+      'Content-Type': 'application/json', Cookie: activeCookie, 'X-Client-Session': activeSessionId,
+    };
+    const initialGameResponse = await fetch(`${gamePath}/game`, { headers: gameHeaders });
+    assert.equal(initialGameResponse.status, 200);
+    const initialGame = (await initialGameResponse.json()).data;
+    const teamFirstThrowers = Object.fromEntries(initialGame.match.parties
+      .map((party) => [party.id, party.members[0].id]));
+    const startGame = await fetch(`${gamePath}/start`, {
+      method: 'PUT',
+      headers: gameHeaders,
+      body: JSON.stringify({
+        expectedRevision: 0,
+        teamFirstThrowers,
+        bullOffWinnerEntryId: activeMatch.participants[0].tournamentEntryId,
+      }),
+    });
+    const startGameBody = await startGame.json();
+    assert.equal(startGame.status, 200, JSON.stringify(startGameBody));
+    const visitResponse = await fetch(`${gamePath}/visits`, {
+      method: 'POST',
+      headers: gameHeaders,
+      body: JSON.stringify({
+        expectedRevision: 1,
+        darts: Array.from({ length: 3 }, () => ({ kind: 'number', value: 20, multiplier: 3 })),
+      }),
+    });
+    const visitBody = await visitResponse.json();
+    assert.equal(visitResponse.status, 200, JSON.stringify(visitBody));
+    const savedGame = visitBody.data.game;
+
+    await admin.query(
+      `UPDATE "${schema}".tournament_board_clients
+       SET reservation_expires_at = now() - interval '1 second'
+       WHERE id = $1`,
+      [activeClient.clientId],
+    );
+    const expiredClients = await (await fetch(
+      `${base}/api/tournaments/${runningTournament.id}/clients`,
+    )).json();
+    assert.equal(expiredClients.data.length, 0);
+    const expiredSession = await fetch(`${base}/api/client/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: activeCookie },
+      body: JSON.stringify({}),
+    });
+    assert.equal((await expiredSession.json()).code, 'BOARD_ASSIGNMENT_LOST');
+    const replacementSessionId = randomUUID();
+    const replacementResponse = await fetch(`${base}/api/client/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: replacementSessionId }),
+    });
+    assert.equal(replacementResponse.status, 201);
+    assert.equal((await replacementResponse.json()).data.boardNumber, 1);
+    const replacementCookie = replacementResponse.headers.get('set-cookie').split(';')[0];
+    const replacementMatches = await (await fetch(`${base}/api/client/matches`, {
+      headers: { Cookie: replacementCookie },
+    })).json();
+    assert.equal(replacementMatches.data.boardNumber, 1);
+    assert.ok(replacementMatches.data.matches.some(
+      (match) => match.id === activeMatch.id && match.status === 'in_progress',
+    ));
+    const restoredGameResponse = await fetch(`${gamePath}/game`, {
+      headers: { Cookie: replacementCookie, 'X-Client-Session': replacementSessionId },
+    });
+    assert.equal(restoredGameResponse.status, 200);
+    const restoredGame = (await restoredGameResponse.json()).data.game;
+    assert.equal(restoredGame.revision, savedGame.revision);
+    assert.deepEqual(restoredGame.snapshot, savedGame.snapshot);
+    assert.deepEqual(restoredGame.visits, savedGame.visits);
+    const oldSession = await fetch(`${base}/api/client/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: activeCookie },
+      body: JSON.stringify({ retry: true }),
+    });
+    assert.equal(oldSession.status, 409);
+    assert.equal((await oldSession.json()).code, 'NO_BOARD_AVAILABLE');
+    assert.equal((await fetch(`${base}/api/client/matches`, {
+      headers: { Cookie: activeCookie },
+    })).status, 401);
+
+    await admin.query(
+      `UPDATE "${schema}".tournament_board_clients
+       SET token_expires_at = now() - interval '1 second'
+       WHERE tournament_id = $1 AND board_number = 1`,
+      [runningTournament.id],
+    );
+    const nextResponse = await fetch(`${base}/api/client/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(nextResponse.status, 201);
+    assert.equal((await nextResponse.json()).data.boardNumber, 1);
+    const nextCookie = nextResponse.headers.get('set-cookie').split(';')[0];
+    const nextMatches = await (await fetch(`${base}/api/client/matches`, {
+      headers: { Cookie: nextCookie },
+    })).json();
+    assert.equal(nextMatches.data.boardNumber, 1);
+    assert.ok(nextMatches.data.matches.some(
+      (match) => match.id === activeMatch.id && match.status === 'in_progress',
+    ));
+    assert.equal((await fetch(`${base}/api/client/matches`, {
+      headers: { Cookie: replacementCookie },
+    })).status, 401);
+
     await admin.query(`UPDATE "${schema}".tournaments SET status = 'finished' WHERE id = $1`, [runningTournament.id]);
     const largeTournament = (await post('/api/tournaments', { name: 'Large group' })).data;
     const peopleResult = await scopedDatabase.query(`

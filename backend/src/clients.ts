@@ -174,13 +174,7 @@ async function releaseExpired(client: PoolClient, tournamentId: string) {
     `UPDATE tournament_board_clients
      SET board_number = NULL, revoked_at = now(), updated_at = now()
      WHERE tournament_id = $1 AND board_number IS NOT NULL
-       AND (reservation_expires_at <= now() OR token_expires_at <= now())
-       AND NOT EXISTS (
-         SELECT 1 FROM tournament_matches tm
-         WHERE tm.tournament_id = tournament_board_clients.tournament_id
-           AND tm.board_number = tournament_board_clients.board_number
-           AND tm.status = 'in_progress'
-       )`,
+       AND (reservation_expires_at <= now() OR token_expires_at <= now())`,
     [tournamentId],
   );
 }
@@ -550,15 +544,7 @@ clientRouter.post('/api/client/session', async (req, res) => {
                active_session_id = COALESCE($2::uuid, active_session_id),
                token_expires_at = now() + interval '24 hours', updated_at = now()
            WHERE id = $1 AND revoked_at IS NULL AND board_number IS NOT NULL
-             AND (
-               (reservation_expires_at > now() AND token_expires_at > now())
-               OR EXISTS (
-                 SELECT 1 FROM tournament_matches tm
-                 WHERE tm.tournament_id = tournament_board_clients.tournament_id
-                   AND tm.board_number = tournament_board_clients.board_number
-                   AND tm.status = 'in_progress'
-               )
-             )
+             AND reservation_expires_at > now() AND token_expires_at > now()
            RETURNING id, board_number`,
           [assignment.id, sessionId || null],
         );
@@ -569,6 +555,7 @@ clientRouter.post('/api/client/session', async (req, res) => {
             [renewed.rows[0].id],
           );
           await client.query('COMMIT');
+          setToken(res, req, token);
           return res.json({
             ok: true,
             data: {

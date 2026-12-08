@@ -24,15 +24,18 @@ Clients register automatically against the active tournament. The backend
 stores a hash of the 24-hour HttpOnly token and assigns the lowest available
 board transactionally. A heartbeat every 15 seconds keeps the assignment
 reserved for fifteen minutes; after five minutes without a heartbeat the admin
-view shows it as in timeout. Disconnecting a client immediately revokes its
-token and releases its board. A client that loses its assignment can request
-a new one explicitly.
+view shows it as in timeout. Disconnecting an idle client immediately revokes
+its token and releases its board; disconnecting a client with an active game
+is blocked. A client that loses its assignment can request a new one
+explicitly. Expired assignments are released even if a game is in progress;
+the game remains on its board for the next assigned client. Each successful
+heartbeat renews both the server token expiry and its cookie.
 
 At tournament start, known matches are assigned round-robin by match number
 across the configured boards. While a tournament is running, scheduled matches
 are rebalanced when the board count or active client set changes. Timed-out
 idle clients are removed before online idle clients when reducing the board
-count. In-progress matches stay with their assigned client; a reduction is
+count. In-progress matches stay on their assigned board; a reduction is
 rejected if it would leave fewer boards than active games. Clients retrieve
 only their own board's matches through the authenticated client API.
 

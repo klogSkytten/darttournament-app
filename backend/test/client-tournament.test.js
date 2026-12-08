@@ -121,7 +121,9 @@ test('active client tournament is persistent, unique, and protected during play'
     );
     assert.ok(storedHashes.rows.every((row) => row.client_secret_hash !== firstCookie.split('=')[1]));
     const firstBoard = assigned[0].body.data.boardNumber;
-    assert.equal((await session(firstCookie)).body.data.boardNumber, firstBoard);
+    const heartbeat = await session(firstCookie);
+    assert.equal(heartbeat.body.data.boardNumber, firstBoard);
+    assert.match(heartbeat.cookie, /Max-Age=86400/);
     child.kill();
     await once(child, 'exit');
     await startBackend();
