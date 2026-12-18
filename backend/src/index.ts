@@ -7,6 +7,15 @@ import { parseGeneralSettings } from './settings.js';
 import { clientRouter, lockClientTournament, problem } from './clients.js';
 import { clientGameRouter } from './client-game.js';
 import type { DrawSeed, TournamentDraw } from './match-schedule.js';
+import {
+  advanceTournament,
+  isTournamentProgressionPlan,
+} from './tournament-progression.js';
+import type {
+  ProgressionMatch,
+  ProgressionSource,
+  TournamentProgressionPlan,
+} from './tournament-progression.js';
 
 const app = express();
 
@@ -96,6 +105,7 @@ type TournamentStartMatch = {
   groupIndex: number | null;
   firstEntryId: string;
   secondEntryId: string;
+  label?: string;
 };
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -128,7 +138,8 @@ function isTournamentStartMatch(value: unknown): value is TournamentStartMatch {
     && uuidPattern.test(match.firstEntryId)
     && typeof match.secondEntryId === 'string'
     && uuidPattern.test(match.secondEntryId)
-    && match.firstEntryId !== match.secondEntryId;
+    && match.firstEntryId !== match.secondEntryId
+    && (match.label === undefined || (typeof match.label === 'string' && match.label.trim().length > 0));
 }
 
 function drawGroupLabel(index: number): string {
@@ -690,7 +701,8 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
     || !isTournamentMatchRules(req.body?.rules)
     || typeof req.body?.ruleKey !== 'string'
     || !Array.isArray(req.body?.groupRanking)
-    || !req.body.groupRanking.every((criterion: unknown) => typeof criterion === 'string')) {
+    || !req.body.groupRanking.every((criterion: unknown) => typeof criterion === 'string')
+    || !req.body.progressionPlan) {
     return res.status(400).json({ ok: false, message: 'Tournament start configuration is invalid' });
   }
 
@@ -793,6 +805,11 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(400).json({ ok: false, message: 'The active-phase match schedule does not match the saved draw' });
     }
+    if (!isTournamentProgressionPlan(req.body.progressionPlan, draw, [...matchNumbers])) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ ok: false, message: 'The future match schedule is invalid' });
+    }
+    const progressionPlan = req.body.progressionPlan as TournamentProgressionPlan;
 
     const ruleKey = groupPhaseEnabled ? 'group' : req.body.ruleKey as string;
     if (groupPhaseEnabled && req.body.ruleKey !== 'group') {
@@ -817,7 +834,11 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
 
     const phaseName = groupPhaseEnabled ? 'Gruppenphase' : 'Endrunde';
     const phaseType = groupPhaseEnabled ? 'group' : 'knockout';
-    const settings = { ruleKey, groupRanking: groupPhaseEnabled ? groupRanking : [] };
+    const settings = {
+      ruleKey,
+      groupRanking: groupPhaseEnabled ? groupRanking : [],
+      progressionPlan,
+    };
     const phaseResult = await client.query(
       `
         INSERT INTO tournament_phases
@@ -876,13 +897,14 @@ app.post('/api/tournaments/:id/start', async (req, res) => {
       groupId: match.groupIndex === null ? null : phaseGroupIds.get(match.groupIndex),
       roundNumber: match.roundNumber,
       number: match.number,
+      label: match.label || (groupPhaseEnabled ? 'Gruppenspiel' : 'Endrunde'),
       boardNumber: ((match.number - 1) % tournament.dartboard_count) + 1,
     }));
     const matchResult = await client.query(
       `INSERT INTO tournament_matches
-         (tournament_id, phase_id, group_id, round_number, match_number, board_number)
-       SELECT $1, $2, x."groupId"::uuid, x."roundNumber", x.number, x."boardNumber"
-       FROM jsonb_to_recordset($3::jsonb) AS x("groupId" text, "roundNumber" integer, number integer, "boardNumber" integer)
+         (tournament_id, phase_id, group_id, round_number, match_number, display_label, board_number)
+       SELECT $1, $2, x."groupId"::uuid, x."roundNumber", x.number, x.label, x."boardNumber"
+       FROM jsonb_to_recordset($3::jsonb) AS x("groupId" text, "roundNumber" integer, number integer, label text, "boardNumber" integer)
        RETURNING id, match_number`,
       [req.params.id, phase.id, JSON.stringify(matchesToInsert)],
     );
@@ -926,6 +948,13 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
     return res.status(400).json({ ok: false, message: 'Tournament ID is invalid' });
   }
   try {
+    const tournamentResult = await database.query(
+      'SELECT status, winner_tournament_entry_id FROM tournaments WHERE id = $1',
+      [req.params.id],
+    );
+    if (tournamentResult.rows.length === 0) {
+      return res.status(404).json({ ok: false, message: 'Tournament not found' });
+    }
     const phaseResult = await database.query(
       `
         SELECT
@@ -942,7 +971,7 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
     const matchResult = await database.query(
       `
         SELECT
-          tm.id, tm.match_number, tm.round_number, tm.board_number, tm.status AS match_status,
+          tm.id, tm.match_number, tm.round_number, tm.display_label, tm.board_number, tm.status AS match_status,
           tmgs.snapshot AS game_snapshot,
           tp.phase_type, tp.name AS phase_name, tp.status AS phase_status,
           tpr.sets_to_win, tpr.legs_to_win, tpr.starting_score,
@@ -981,6 +1010,7 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
           id: row.id,
           matchNumber: row.match_number,
           roundNumber: row.round_number,
+          label: row.display_label,
           boardNumber: row.board_number,
           status: row.match_status,
           phaseType: row.phase_type,
@@ -1013,6 +1043,8 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
     return res.status(200).json({
       ok: true,
       data: {
+        tournamentStatus: tournamentResult.rows[0].status,
+        winnerEntryId: tournamentResult.rows[0].winner_tournament_entry_id,
         phases: phaseResult.rows,
         activePhase: phaseResult.rows.find((phase) => phase.status === 'in_progress') || null,
         matches: [...matchesById.values()],
@@ -1168,6 +1200,7 @@ app.put('/api/tournaments/:id/matches/:matchId/result', async (req, res) => {
       "UPDATE tournament_matches SET status = 'completed', started_at = COALESCE(started_at, now()), completed_at = now(), updated_at = now() WHERE id = $1",
       [req.params.matchId],
     );
+    await advanceTournament(client, req.params.id);
     await client.query('COMMIT');
     return res.status(200).json({ ok: true, data: { winnerEntryId } });
   } catch (error) {

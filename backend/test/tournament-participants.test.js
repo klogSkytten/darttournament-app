@@ -324,12 +324,46 @@ test('renaming a reused team preserves its identity and rolls back name conflict
       checkoutRule: 'single_out',
       bullOutRule: 'classic',
     };
+    const progressionPlan = {
+      matches: [
+        {
+          number: 7, phaseName: 'Endrunde', label: 'Halbfinale', roundNumber: 1, bracketRound: 0,
+          ruleKey: 'round-5',
+          first: { type: 'group', groupIndex: 0, place: 1 },
+          second: { type: 'group', groupIndex: 0, place: 4 },
+        },
+        {
+          number: 8, phaseName: 'Endrunde', label: 'Halbfinale', roundNumber: 1, bracketRound: 0,
+          ruleKey: 'round-5',
+          first: { type: 'group', groupIndex: 0, place: 2 },
+          second: { type: 'group', groupIndex: 0, place: 3 },
+        },
+        {
+          number: 9, phaseName: 'Endrunde', label: 'Spiel um Platz 3', roundNumber: 2, bracketRound: 1,
+          ruleKey: 'round-7',
+          first: { type: 'outcome', matchNumber: 7, outcome: 'loser' },
+          second: { type: 'outcome', matchNumber: 8, outcome: 'loser' },
+        },
+        {
+          number: 10, phaseName: 'Endrunde', label: 'Finale', roundNumber: 2, bracketRound: 1,
+          ruleKey: 'round-6',
+          first: { type: 'outcome', matchNumber: 7, outcome: 'winner' },
+          second: { type: 'outcome', matchNumber: 8, outcome: 'winner' },
+        },
+      ],
+      rulesByPhase: {
+        'Endrunde:round-5': rules,
+        'Endrunde:round-6': rules,
+        'Endrunde:round-7': rules,
+      },
+    };
     await put(`/api/tournaments/${runningTournament.id}/boards`, { count: 2 });
     const started = await post(`/api/tournaments/${runningTournament.id}/start`, {
       ruleKey: 'group',
       rules,
       groupRanking: ['Platzierung', 'Siege'],
       matches: schedule,
+      progressionPlan,
     }, 200);
     assert.equal(started.data.status, 'running');
     assert.equal(started.data.activePhase.status, 'in_progress');
@@ -730,6 +764,108 @@ test('renaming a reused team preserves its identity and rolls back name conflict
     assert.deepEqual((await liveAdminMatch()).participants.map(({ setsWon, legsWon }) => [setsWon, legsWon]), [[0, 0], [0, 0]]);
 
     await admin.query(`UPDATE "${schema}".tournaments SET status = 'finished' WHERE id = $1`, [runningTournament.id]);
+    const progressionTournament = (await post('/api/tournaments', { name: 'Progression test' })).data;
+    for (const person of runningPeople.slice(0, 4)) {
+      await post('/api/tournament-participants', {
+        tournamentId: progressionTournament.id,
+        personId: person.id,
+      });
+    }
+    const progressionEntries = (await (await fetch(`${base}/api/tournament-entries`)).json()).data
+      .filter((entry) => entry.tournament_id === progressionTournament.id)
+      .map((entry) => entry.id);
+    const progressionDraw = {
+      ...runningDraw,
+      groups: [progressionEntries],
+    };
+    await put(`/api/tournaments/${progressionTournament.id}/draw`, progressionDraw);
+    await put(`/api/tournaments/${progressionTournament.id}/boards`, { count: 2 });
+    const progressionSchedule = [];
+    for (let first = 0; first < progressionEntries.length; first += 1) {
+      for (let second = first + 1; second < progressionEntries.length; second += 1) {
+        progressionSchedule.push({
+          number: progressionSchedule.length + 1,
+          roundNumber: Math.floor(progressionSchedule.length / 2) + 1,
+          groupIndex: 0,
+          label: 'Gruppe A',
+          firstEntryId: progressionEntries[first],
+          secondEntryId: progressionEntries[second],
+        });
+      }
+    }
+    await post(`/api/tournaments/${progressionTournament.id}/start`, {
+      ruleKey: 'group',
+      rules,
+      groupRanking: ['Siege', 'Leg-Differenz'],
+      matches: progressionSchedule,
+      progressionPlan,
+    }, 200);
+    const progressionMatches = (await (await fetch(
+      `${base}/api/tournaments/${progressionTournament.id}/matches`,
+    )).json()).data.matches;
+    const rankByEntry = new Map(progressionEntries.map((entryId, index) => [entryId, index]));
+    for (const match of progressionMatches) {
+      const [first, second] = match.participants;
+      const firstWins = rankByEntry.get(first.tournamentEntryId) < rankByEntry.get(second.tournamentEntryId);
+      await put(`/api/tournaments/${progressionTournament.id}/matches/${match.id}/result`, {
+        results: [
+          {
+            tournamentEntryId: first.tournamentEntryId,
+            setsWon: firstWins ? 1 : 0,
+            legsWon: firstWins ? 3 : 1,
+          },
+          {
+            tournamentEntryId: second.tournamentEntryId,
+            setsWon: firstWins ? 0 : 1,
+            legsWon: firstWins ? 1 : 3,
+          },
+        ],
+      });
+    }
+    const semifinals = (await (await fetch(
+      `${base}/api/tournaments/${progressionTournament.id}/matches`,
+    )).json()).data;
+    assert.equal(semifinals.activePhase.name, 'Endrunde · Halbfinale');
+    assert.deepEqual(semifinals.matches.filter((match) => match.phaseStatus === 'in_progress')
+      .map((match) => match.matchNumber), [7, 8]);
+    for (const match of semifinals.matches.filter((item) => item.phaseStatus === 'in_progress')) {
+      const winner = match.participants[0];
+      const loser = match.participants[1];
+      await put(`/api/tournaments/${progressionTournament.id}/matches/${match.id}/result`, {
+        results: [
+          { tournamentEntryId: winner.tournamentEntryId, setsWon: 1, legsWon: 3 },
+          { tournamentEntryId: loser.tournamentEntryId, setsWon: 0, legsWon: 1 },
+        ],
+      });
+    }
+    let activeProgression = (await (await fetch(
+      `${base}/api/tournaments/${progressionTournament.id}/matches`,
+    )).json()).data;
+    assert.equal(activeProgression.activePhase.name, 'Endrunde · Spiel um Platz 3');
+    let placementMatch = activeProgression.matches.find((match) => match.phaseStatus === 'in_progress');
+    await put(`/api/tournaments/${progressionTournament.id}/matches/${placementMatch.id}/result`, {
+      results: [
+        { tournamentEntryId: placementMatch.participants[0].tournamentEntryId, setsWon: 1, legsWon: 3 },
+        { tournamentEntryId: placementMatch.participants[1].tournamentEntryId, setsWon: 0, legsWon: 1 },
+      ],
+    });
+    activeProgression = (await (await fetch(
+      `${base}/api/tournaments/${progressionTournament.id}/matches`,
+    )).json()).data;
+    assert.equal(activeProgression.activePhase.name, 'Endrunde · Finale');
+    const finalMatch = activeProgression.matches.find((match) => match.phaseStatus === 'in_progress');
+    const finalWinnerId = finalMatch.participants[0].tournamentEntryId;
+    await put(`/api/tournaments/${progressionTournament.id}/matches/${finalMatch.id}/result`, {
+      results: [
+        { tournamentEntryId: finalWinnerId, setsWon: 1, legsWon: 3 },
+        { tournamentEntryId: finalMatch.participants[1].tournamentEntryId, setsWon: 0, legsWon: 1 },
+      ],
+    });
+    const finishedProgression = (await (await fetch(
+      `${base}/api/tournaments/${progressionTournament.id}/matches`,
+    )).json()).data;
+    assert.equal(finishedProgression.tournamentStatus, 'finished');
+    assert.equal(finishedProgression.winnerEntryId, finalWinnerId);
     const largeTournament = (await post('/api/tournaments', { name: 'Large group' })).data;
     const peopleResult = await scopedDatabase.query(`
       INSERT INTO "${schema}".persons (first_name, last_name, gender)
@@ -762,7 +898,13 @@ test('renaming a reused team preserves its identity and rolls back name conflict
         });
       }
     }
-    const largeStart = { ruleKey: 'group', rules, groupRanking: [], matches: largeSchedule };
+    const largeStart = {
+      ruleKey: 'group',
+      rules,
+      groupRanking: [],
+      matches: largeSchedule,
+      progressionPlan: { matches: [], rulesByPhase: {} },
+    };
     await post(`/api/tournaments/${largeTournament.id}/start`, {
       ...largeStart, matches: largeSchedule.slice(1),
     }, 400);

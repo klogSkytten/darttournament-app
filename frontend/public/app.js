@@ -2398,19 +2398,39 @@ function renderMatchSchedule(matches) {
     }
     return drawEntryLabel(entry);
   };
-  if (!matches.length) return '<div class="match-placeholder">Für die aktuellen Einstellungen sind keine Spiele vorgesehen.</div>';
   const matchRecords = new Map(state.tournamentMatches.map((match) => [match.matchNumber, match]));
-  const sortedMatches = [...matches].sort((first, second) =>
+  const scheduleNumbers = new Set(matches.map((match) => match.number));
+  const extraMatches = state.tournamentMatches
+    .filter((record) => !scheduleNumbers.has(record.matchNumber))
+    .map((record) => {
+      const participants = record.participants?.slice().sort((left, right) => left.slot - right.slot) || [];
+      return {
+        number: record.matchNumber,
+        phase: record.phaseName || 'Entscheidungsspiele',
+        label: record.label || 'Entscheidungsspiel',
+        first: participants[0]?.name || 'Teilnehmer offen',
+        second: participants[1]?.name || 'Teilnehmer offen'
+      };
+    });
+  const allMatches = [...matches, ...extraMatches];
+  if (!allMatches.length) return '<div class="match-placeholder">Für die aktuellen Einstellungen sind keine Spiele vorgesehen.</div>';
+  const totalMatches = Math.max(0, ...allMatches.map((match) => match.number));
+  const sortedMatches = allMatches.sort((first, second) =>
     compareScheduleMatches(first.number, matchRecords.get(first.number), second.number, matchRecords.get(second.number)));
   return `<ol class="match-table" aria-label="Spielplan">${sortedMatches.map((match) => {
     const record = matchRecords.get(match.number);
+    const participants = record?.participants?.slice().sort((left, right) => left.slot - right.slot) || [];
     const result = matchResult(record);
-    const number = formatMatchNumber(match.number, matches.length);
+    const number = formatMatchNumber(match.number, totalMatches);
+    const firstLabel = participants.length === 2 ? participants[0].name : label(match.first);
+    const secondLabel = participants.length === 2 ? participants[1].name : label(match.second);
     const content = `
       <span class="match-number">${number}</span>
       <span class="match-phase">${escapeHtml(match.phase)} · ${escapeHtml(match.label)}</span>
-      <span class="match-players"><span>${escapeHtml(label(match.first))}</span><span class="match-center"><span class="match-score" data-score-slot="1">${result ? escapeHtml(result.first) : ''}</span><span class="match-versus">vs.</span><span class="match-score" data-score-slot="2">${result ? escapeHtml(result.second) : ''}</span></span><span>${escapeHtml(label(match.second))}</span></span>`;
-    const editable = record && state.currentTournamentStatus === 'running';
+      <span class="match-players"><span>${escapeHtml(firstLabel)}</span><span class="match-center"><span class="match-score" data-score-slot="1">${result ? escapeHtml(result.first) : ''}</span><span class="match-versus">vs.</span><span class="match-score" data-score-slot="2">${result ? escapeHtml(result.second) : ''}</span></span><span>${escapeHtml(secondLabel)}</span></span>`;
+    const editable = record
+      && state.currentTournamentStatus === 'running'
+      && record.phaseStatus === 'in_progress';
     return `<li class="match-row${record?.status === 'in_progress' ? ' is-running' : ''}" data-match-number="${number}">${editable
       ? `<button class="match-row-action" type="button" data-match-id="${escapeHtml(record.id)}" data-match-number="${number}" aria-label="${matchResultLabel(number, result, record.status)}">${content}</button>`
       : `<div class="match-row-static">${content}</div>`}</li>`;
@@ -2433,7 +2453,10 @@ function matchResultLabel(number, result, status) {
 }
 
 function compareScheduleMatches(firstNumber, first, secondNumber, second) {
-  return Number(first?.status === 'completed') - Number(second?.status === 'completed')
+  const firstIsActive = first?.phaseStatus === 'in_progress' && first.status !== 'completed';
+  const secondIsActive = second?.phaseStatus === 'in_progress' && second.status !== 'completed';
+  return Number(secondIsActive) - Number(firstIsActive)
+    || Number(first?.status === 'completed') - Number(second?.status === 'completed')
     || firstNumber - secondNumber;
 }
 
@@ -2487,6 +2510,42 @@ function tournamentStartPayload() {
         || rankingOptionLabels[state.generalSettings.rules.groupRanking[index]]
     ).filter(Boolean)
     : [];
+  const activeNumbers = new Set(activeMatches.map((match) => match.number));
+  const progressionMatches = matches.filter((match) =>
+    match.phase !== 'Gruppenphase' && !activeNumbers.has(match.number)
+  );
+  const progressionRules = {};
+  progressionMatches.forEach((match) => {
+    const configRuleKey = match.phase === 'Lucky Losers' ? 'lucky' : match.ruleKey;
+    const settingsKey = match.phase === 'Lucky Losers'
+      ? 'luckyLosers'
+      : match.ruleKey === 'round-5'
+        ? 'endRoundSemifinal'
+        : match.ruleKey === 'round-6'
+          ? 'endRoundFinal'
+          : 'endRound';
+    progressionRules[`${match.phase}:${match.ruleKey}`] =
+      getConfiguredRulePreset(settingsKey, configRuleKey);
+  });
+  const progressionSource = (entry, phaseName) => {
+    if (typeof entry === 'string') {
+      const slots = phaseName === 'Lucky Losers'
+        ? state.drawBracketSlots?.luckyLosers
+        : state.drawBracketSlots?.endRound;
+      const seed = slots?.find((candidate) => candidate && drawSeedLabel(candidate) === entry);
+      if (!seed) throw new Error(`Der Turnierplan enthält einen unbekannten Startplatz: ${entry}`);
+      return seed;
+    }
+    if (entry?.match) {
+      return {
+        type: 'outcome',
+        matchNumber: entry.match.number,
+        outcome: entry.outcome === 'Sieger' ? 'winner' : 'loser'
+      };
+    }
+    if (entry?.id) return { type: 'entry', entryId: entry.id };
+    throw new Error('Der Turnierplan enthält eine ungültige Spielpaarung.');
+  };
   return {
     ruleKey,
     rules: getConfiguredRulePreset(rulesKey, ruleKey),
@@ -2495,9 +2554,23 @@ function tournamentStartPayload() {
       number: match.number,
       roundNumber: match.roundNumber || (match.bracketRound ?? 0) + 1,
       groupIndex: match.groupIndex ?? null,
+      label: match.label,
       firstEntryId: match.firstEntryId,
       secondEntryId: match.secondEntryId
-    }))
+    })),
+    progressionPlan: {
+      matches: progressionMatches.map((match) => ({
+        number: match.number,
+        phaseName: match.phase,
+        label: match.label,
+        roundNumber: match.bracketRound + 1,
+        bracketRound: match.bracketRound,
+        ruleKey: match.ruleKey,
+        first: progressionSource(match.first, match.phase),
+        second: progressionSource(match.second, match.phase)
+      })),
+      rulesByPhase: progressionRules
+    }
   };
 }
 
@@ -2542,6 +2615,7 @@ async function loadTournamentMatches() {
   const result = await apiRequest(
     `/api/tournaments/${encodeURIComponent(state.currentTournamentId)}/matches`
   );
+  state.currentTournamentStatus = result.data.tournamentStatus || state.currentTournamentStatus;
   state.tournamentMatches = result.data.matches || [];
   state.activeTournamentPhase = result.data.activePhase || null;
   applyTournamentPhaseRules(state.activeTournamentPhase);
@@ -2564,8 +2638,28 @@ async function refreshTournamentMatches() {
       || state.currentTournamentStatus !== 'running' || document.getElementById('matchResultDialog')?.open) return;
     if (!Array.isArray(result.data?.matches)) throw new Error('Die Spielliste hat ein ungültiges Format.');
     matchRefreshFailed = false;
+    const previousPhaseId = state.activeTournamentPhase?.id || null;
+    const previousStatus = state.currentTournamentStatus;
+    const plannedMatches = buildMatchSchedule();
+    const plannedNumbers = new Set(plannedMatches.map((match) => match.number));
+    const hasDrawnSchedule = hasDraw() && plannedMatches.length > 0;
+    const previousUnplannedIds = new Set(state.tournamentMatches
+      .filter((match) => !plannedNumbers.has(match.matchNumber))
+      .map((match) => match.id));
+    state.currentTournamentStatus = result.data.tournamentStatus || state.currentTournamentStatus;
     state.tournamentMatches = result.data.matches;
     state.activeTournamentPhase = result.data.activePhase || null;
+    applyTournamentPhaseRules(state.activeTournamentPhase);
+    const hasNewUnplannedMatches = hasDrawnSchedule && state.tournamentMatches.some((match) =>
+      !plannedNumbers.has(match.matchNumber) && !previousUnplannedIds.has(match.id));
+    if (previousStatus !== state.currentTournamentStatus
+      || previousPhaseId !== (state.activeTournamentPhase?.id || null)
+      || hasNewUnplannedMatches) {
+      const tournament = state.tournaments.find((item) => item.id === tournamentId);
+      if (tournament) tournament.status = state.currentTournamentStatus;
+      renderStep();
+      return;
+    }
     const records = new Map(state.tournamentMatches.map((match) => [match.id, match]));
     stepContentElement.querySelectorAll('.match-table [data-match-id]').forEach((button) => {
       const record = records.get(button.dataset.matchId);
@@ -2593,10 +2687,9 @@ async function refreshTournamentMatches() {
 
 function openMatchResultDialog(matchId) {
   const record = state.tournamentMatches.find((match) => match.id === matchId);
-  const match = record && buildMatchSchedule().find((item) => item.number === record.matchNumber);
   const dialog = document.getElementById('matchResultDialog');
   const form = document.getElementById('matchResultForm');
-  if (!record || !match || record.participants?.length !== 2 || !dialog || !form) {
+  if (!record || record.participants?.length !== 2 || !dialog || !form) {
     showNotice('Die Spielteilnehmer konnten nicht geladen werden.', 'error');
     return;
   }
@@ -2609,7 +2702,10 @@ function openMatchResultDialog(matchId) {
     participants[1].legsWon
   ];
   document.getElementById('matchResultTitle').textContent =
-    `Ergebnis von Spiel ${formatMatchNumber(record.matchNumber, buildMatchSchedule().length)}`;
+    `Ergebnis von Spiel ${formatMatchNumber(
+      record.matchNumber,
+      Math.max(buildMatchSchedule().length, ...state.tournamentMatches.map((item) => item.matchNumber))
+    )}`;
   document.getElementById('matchResultParticipants').textContent =
     `${participants[0].name} gegen ${participants[1].name}`;
   document.getElementById('matchResultFirstLabel').textContent = participants[0].name;

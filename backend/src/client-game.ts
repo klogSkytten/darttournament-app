@@ -17,6 +17,7 @@ import type {
 } from './game-engine.js';
 import { database } from './database.js';
 import { lockClientAssignment, problem } from './clients.js';
+import { advanceTournament } from './tournament-progression.js';
 
 export const clientGameRouter = Router();
 
@@ -615,6 +616,7 @@ clientGameRouter.post('/api/client/matches/:matchId/complete', async (req, res) 
        WHERE match_id = $1`,
       [match.id, winnerEntryId, JSON.stringify(replay.snapshot)],
     );
+    await advanceTournament(transaction, match.tournament_id);
     return { winnerEntryId, alreadyCompleted: false };
   });
 });

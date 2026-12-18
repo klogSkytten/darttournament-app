@@ -93,10 +93,17 @@ clientRouter.get('/api/client/matches', async (req, res) => {
     if (!tournament || (tournament.status === 'running' && !tournament.draw)) {
       throw new Error('Running tournament has no saved draw');
     }
-    const totalMatches = tournament.draw ? plannedMatchCount(tournament.draw) : 0;
+    const matchCountResult = await client.query(
+      'SELECT COALESCE(max(match_number), 0) AS match_count FROM tournament_matches WHERE tournament_id = $1',
+      [currentAssignment.tournamentId],
+    );
+    const totalMatches = Math.max(
+      tournament.draw ? plannedMatchCount(tournament.draw) : 0,
+      Number(matchCountResult.rows[0].match_count),
+    );
     const result = await client.query(
       `SELECT
-         tm.id, tm.match_number, tm.round_number, tm.status AS match_status,
+         tm.id, tm.match_number, tm.round_number, tm.display_label, tm.status AS match_status,
          tp.phase_type, tp.name AS phase_name, tp.status AS phase_status,
          tpr.sets_to_win, tpr.legs_to_win, tpr.starting_score,
          tpr.start_rule, tpr.checkout_rule, tpr.bull_out_rule,
@@ -130,6 +137,7 @@ clientRouter.get('/api/client/matches', async (req, res) => {
           id: row.id,
           matchNumber: row.match_number,
           roundNumber: row.round_number,
+          label: row.display_label,
           status: row.match_status,
           phaseType: row.phase_type,
           phaseName: row.phase_name,

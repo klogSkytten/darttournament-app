@@ -173,11 +173,11 @@ test('schedule places only the winning format scores beside versus', async () =>
   const markup = vm.runInContext(`
     state.currentTournamentStatus = 'running';
     state.tournamentMatches = [
-      { id: 'one', matchNumber: 1, winnerEntryId: 'a', rules: { setsToWin: 1 },
+      { id: 'one', matchNumber: 1, phaseStatus: 'in_progress', winnerEntryId: 'a', rules: { setsToWin: 1 },
         participants: [{ setsWon: 1, legsWon: 3 }, { setsWon: 0, legsWon: 2 }] },
-      { id: 'two', matchNumber: 2, winnerEntryId: 'b', rules: { setsToWin: 2 },
+      { id: 'two', matchNumber: 2, phaseStatus: 'in_progress', winnerEntryId: 'b', rules: { setsToWin: 2 },
         participants: [{ setsWon: 1, legsWon: 5 }, { setsWon: 2, legsWon: 6 }] },
-      { id: 'three', matchNumber: 3, winnerEntryId: null, rules: { setsToWin: 1 },
+      { id: 'three', matchNumber: 3, phaseStatus: 'in_progress', winnerEntryId: null, rules: { setsToWin: 1 },
         participants: [{ setsWon: 0, legsWon: 0 }, { setsWon: 0, legsWon: 0 }] }
     ];
     renderMatchSchedule([1, 2, 3].map(number => ({
@@ -192,16 +192,40 @@ test('schedule places only the winning format scores beside versus', async () =>
   assert.match(rows[1], /Sets 1:2/);
 });
 
+test('schedule includes newly created decision matches with their resolved participants', async () => {
+  const { context } = await createApp();
+  const markup = vm.runInContext(`
+    state.currentTournamentStatus = 'running';
+    state.tournamentMatches = [{
+      id: 'decision', matchNumber: 4, roundNumber: 1, label: 'Entscheidungsspiel',
+      phaseName: 'Entscheidungsspiele · Qualifikation', status: 'scheduled', phaseStatus: 'in_progress',
+      participants: [
+        { slot: 1, name: 'Ada', setsWon: 0, legsWon: 0 },
+        { slot: 2, name: 'Bea', setsWon: 0, legsWon: 0 }
+      ]
+    }];
+    renderMatchSchedule([{
+      number: 1, phase: 'Gruppenphase', label: 'Gruppe A', first: 'Ada', second: 'Bea'
+    }]);
+  `, context);
+
+  assert.match(markup, /<li class="match-row" data-match-number="04"><button/);
+  assert.match(markup, /data-match-id="decision"/);
+  assert.match(markup, /Entscheidungsspiele · Qualifikation · Entscheidungsspiel/);
+  assert.match(markup, /<span class="match-number">04<\/span>/);
+  assert.match(markup, /Ada<\/span>[\s\S]*Bea<\/span>/);
+});
+
 test('running matches show current legs or sets including zero without showing scores for scheduled matches', async () => {
   const { context } = await createApp();
   const markup = vm.runInContext(`
     state.currentTournamentStatus = 'running';
     state.tournamentMatches = [
-      { id: 'one', matchNumber: 1, status: 'in_progress', winnerEntryId: null, rules: { setsToWin: 1 },
+      { id: 'one', matchNumber: 1, phaseStatus: 'in_progress', status: 'in_progress', winnerEntryId: null, rules: { setsToWin: 1 },
         participants: [{ setsWon: 0, legsWon: 2 }, { setsWon: 0, legsWon: 0 }] },
-      { id: 'two', matchNumber: 2, status: 'in_progress', winnerEntryId: null, rules: { setsToWin: 2 },
+      { id: 'two', matchNumber: 2, phaseStatus: 'in_progress', status: 'in_progress', winnerEntryId: null, rules: { setsToWin: 2 },
         participants: [{ setsWon: 1, legsWon: 4 }, { setsWon: 0, legsWon: 3 }] },
-      { id: 'three', matchNumber: 3, status: 'scheduled', winnerEntryId: null, rules: { setsToWin: 1 },
+      { id: 'three', matchNumber: 3, phaseStatus: 'in_progress', status: 'scheduled', winnerEntryId: null, rules: { setsToWin: 1 },
         participants: [{ setsWon: 0, legsWon: 0 }, { setsWon: 0, legsWon: 0 }] }
     ];
     renderMatchSchedule([1, 2, 3].map(number => ({
@@ -253,7 +277,7 @@ test('schedule sorts completed matches last and marks running matches', async ()
     state.currentTournamentStatus = 'running';
     state.tournamentMatches = [
       { id: 'one', matchNumber: 1, status: 'completed' },
-      { id: 'two', matchNumber: 2, status: 'in_progress' },
+      { id: 'two', matchNumber: 2, status: 'in_progress', phaseStatus: 'in_progress' },
       { id: 'four', matchNumber: 4, status: 'completed' }
     ];
     renderMatchSchedule([4, 3, 1, 2].map(number => ({

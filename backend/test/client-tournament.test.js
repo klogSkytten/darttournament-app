@@ -342,6 +342,7 @@ test('active client tournament is persistent, unique, and protected during play'
       },
       ruleKey: 'group',
       groupRanking: ['wins'],
+      progressionPlan: { matches: [], rulesByPhase: {} },
     });
     assert.equal(start.status, 409);
     assert.equal(start.message, 'Another tournament is already running');

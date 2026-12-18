@@ -302,6 +302,7 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
         group_id UUID,
         round_number INTEGER NOT NULL CHECK (round_number > 0),
         match_number INTEGER NOT NULL CHECK (match_number > 0),
+        display_label TEXT,
         board_number INTEGER CHECK (board_number > 0),
         status TEXT NOT NULL DEFAULT 'scheduled'
           CHECK (status IN ('scheduled', 'in_progress', 'completed', 'cancelled')),
@@ -323,6 +324,9 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
 
       ALTER TABLE tournament_matches
         ADD COLUMN IF NOT EXISTS board_number INTEGER CHECK (board_number > 0);
+
+      ALTER TABLE tournament_matches
+        ADD COLUMN IF NOT EXISTS display_label TEXT;
 
       UPDATE tournament_matches tm
       SET board_number = ((tm.match_number - 1) % t.dartboard_count) + 1
