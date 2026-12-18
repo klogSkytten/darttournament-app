@@ -24,6 +24,13 @@ export type GeneralSettings = {
     doubleOutMasterOutSurchargeMinutes: number;
     additionalMinutesPer200Points: number;
   };
+  clientTimeouts: {
+    offlineMinutes: number;
+    reservationMinutes: number;
+  };
+  broadcasting: {
+    slideDurationSeconds: number;
+  };
 };
 
 export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
@@ -76,6 +83,8 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
     doubleOutMasterOutSurchargeMinutes: 3,
     additionalMinutesPer200Points: 2,
   },
+  clientTimeouts: { offlineMinutes: 5, reservationMinutes: 15 },
+  broadcasting: { slideDurationSeconds: 10 },
 };
 
 const rankingCriteria: RankingCriterion[] = [
@@ -123,9 +132,10 @@ function isNonNegativeInteger(value: unknown): value is number {
 }
 
 export function parseGeneralSettings(value: unknown): GeneralSettings | null {
-  if (!isRecord(value) || !isRecord(value.rules) || !isRecord(value.timings)) return null;
+  if (!isRecord(value) || !isRecord(value.rules) || !isRecord(value.timings)
+    || !isRecord(value.clientTimeouts) || !isRecord(value.broadcasting)) return null;
 
-  const { rules, timings } = value;
+  const { rules, timings, clientTimeouts, broadcasting } = value;
   if (
     !isRulePreset(rules.groupPhase)
     || !isRanking(rules.groupRanking)
@@ -137,6 +147,10 @@ export function parseGeneralSettings(value: unknown): GeneralSettings | null {
     || !isNonNegativeInteger(timings.doubleInMasterInSurchargeMinutes)
     || !isNonNegativeInteger(timings.doubleOutMasterOutSurchargeMinutes)
     || !isNonNegativeInteger(timings.additionalMinutesPer200Points)
+    || !isIntegerInRange(clientTimeouts.offlineMinutes, 1, 1439)
+    || !isIntegerInRange(clientTimeouts.reservationMinutes, 2, 1440)
+    || clientTimeouts.offlineMinutes >= clientTimeouts.reservationMinutes
+    || !isIntegerInRange(broadcasting.slideDurationSeconds, 1, Number.MAX_SAFE_INTEGER)
   ) {
     return null;
   }
@@ -156,5 +170,10 @@ export function parseGeneralSettings(value: unknown): GeneralSettings | null {
       doubleOutMasterOutSurchargeMinutes: timings.doubleOutMasterOutSurchargeMinutes,
       additionalMinutesPer200Points: timings.additionalMinutesPer200Points,
     },
+    clientTimeouts: {
+      offlineMinutes: clientTimeouts.offlineMinutes,
+      reservationMinutes: clientTimeouts.reservationMinutes,
+    },
+    broadcasting: { slideDurationSeconds: broadcasting.slideDurationSeconds },
   };
 }

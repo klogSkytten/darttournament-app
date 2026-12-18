@@ -46,7 +46,9 @@ async function createApp() {
         doubleInMasterInSurchargeMinutes: 3,
         doubleOutMasterOutSurchargeMinutes: 3,
         additionalMinutesPer200Points: 2
-      }
+      },
+      clientTimeouts: { offlineMinutes: 5, reservationMinutes: 15 },
+      broadcasting: { slideDurationSeconds: 10 }
     }
   };
   const requests = [];
@@ -382,6 +384,8 @@ test('general settings view contains player, rule, timing, cleanup, and backup c
     'Benutzerverwaltung',
     'Regeln',
     'Spielzeiten',
+    'Client-Timeouts',
+    'Anzeigedauer Slides',
     'Lokale Datenbank',
     'Datenbank-Backup'
   ]) {
@@ -406,6 +410,52 @@ test('general settings view contains player, rule, timing, cleanup, and backup c
   assert.ok(markup.indexOf('<h3>Endrunde</h3>') < markup.indexOf('<h3>Endrunde · Halbfinale</h3>'));
   assert.ok(markup.indexOf('<h3>Endrunde · Halbfinale</h3>') < markup.indexOf('<h3>Endrunde · Finale</h3>'));
   assert.ok(markup.indexOf('<h2>Datenbank-Backup</h2>') < markup.indexOf('<h2>Lokale Datenbank</h2>'));
+  assert.ok(markup.indexOf('<h2>Spielzeiten</h2>') < markup.indexOf('<h2>Client-Timeouts</h2>'));
+  assert.ok(markup.indexOf('<h2>Client-Timeouts</h2>') < markup.indexOf('<h2>Anzeigedauer Slides</h2>'));
+  assert.ok(markup.indexOf('<h2>Anzeigedauer Slides</h2>') < markup.indexOf('<h2>Datenbank-Backup</h2>'));
+  assert.match(markup, /data-setting="clientTimeouts.offlineMinutes"[^>]*value="5"/);
+  assert.match(markup, /data-setting="clientTimeouts.reservationMinutes"[^>]*value="15"/);
+  assert.match(markup, /data-setting="broadcasting.slideDurationSeconds"[^>]*value="10"/);
+});
+
+test('new settings forms save their values without resetting other settings', async () => {
+  const { context, responses, requests } = await createApp();
+  const fields = {
+    '[data-setting="clientTimeouts.offlineMinutes"]': { value: '3' },
+    '[data-setting="clientTimeouts.reservationMinutes"]': { value: '8' },
+    '[data-setting="broadcasting.slideDurationSeconds"]': { value: '20' }
+  };
+  const elements = {};
+  const root = {
+    querySelector(selector) {
+      if (!elements[selector]) {
+        elements[selector] = {
+          value: '', handlers: {},
+          addEventListener(event, callback) { this.handlers[event] = callback; },
+          querySelector: (field) => fields[field]
+        };
+      }
+      return elements[selector];
+    }
+  };
+  context.testRoot = root;
+  vm.runInContext('bindGeneralSettingsForms(testRoot)', context);
+  const event = { preventDefault() {} };
+  await elements['#generalClientTimeoutsForm'].handlers.submit(event);
+  let payload = JSON.parse(requests.filter((request) => request.url === '/api/settings' && request.options.method === 'PUT').at(-1).options.body);
+  assert.deepEqual(payload.clientTimeouts, { offlineMinutes: 3, reservationMinutes: 8 });
+  assert.deepEqual(payload.broadcasting, { slideDurationSeconds: 10 });
+  assert.deepEqual(payload.rules, responses['/api/settings'].rules);
+  responses['/api/settings'] = payload;
+  fields['[data-setting="clientTimeouts.offlineMinutes"]'].value = '8';
+  const requestCount = requests.length;
+  await elements['#generalClientTimeoutsForm'].handlers.submit(event);
+  assert.equal(requests.length, requestCount);
+  vm.runInContext('state.generalSettings = ' + JSON.stringify(payload), context);
+  await elements['#generalBroadcastingForm'].handlers.submit(event);
+  payload = JSON.parse(requests.filter((request) => request.url === '/api/settings' && request.options.method === 'PUT').at(-1).options.body);
+  assert.deepEqual(payload.broadcasting, { slideDurationSeconds: 20 });
+  assert.deepEqual(payload.clientTimeouts, { offlineMinutes: 3, reservationMinutes: 8 });
 });
 
 test('reloading preserves manual settings unless the participant count changes', async () => {

@@ -78,6 +78,13 @@ test('active client tournament is persistent, unique, and protected during play'
 
     const boardPath = `/api/tournaments/${first.id}/boards`;
     assert.equal((await request(boardPath, 'PUT', { count: 0 })).status, 422);
+    const defaultSettings = (await request('/api/settings', 'GET')).data;
+    const customSettings = {
+      ...defaultSettings,
+      clientTimeouts: { offlineMinutes: 2, reservationMinutes: 4 },
+      broadcasting: { slideDurationSeconds: 23 },
+    };
+    assert.deepEqual((await request('/api/settings', 'PUT', customSettings)).data, customSettings);
     const initialClient = await request('/api/client/session', 'POST', {});
     assert.equal(initialClient.status, 201);
     assert.equal(initialClient.data.boardNumber, 1);
@@ -87,7 +94,9 @@ test('active client tournament is persistent, unique, and protected during play'
        WHERE tournament_id = $1 AND board_number = $2 AND revoked_at IS NULL`,
       [first.id, board],
     )).rows[0].seconds;
-    assert.equal(await reservationSeconds(1), 900);
+    assert.equal(await reservationSeconds(1), 240);
+    assert.equal((await request('/api/settings', 'PUT', defaultSettings)).status, 200);
+    assert.equal(await reservationSeconds(1), 240);
     assert.equal((await request('/api/client/session', 'POST', {})).code, 'NO_BOARD_AVAILABLE');
     const initialConnections = (await request(`/api/tournaments/${first.id}/clients`, 'GET')).data;
     assert.equal((await request(`/api/tournaments/${first.id}/clients/${initialConnections[0].clientId}`, 'DELETE')).status, 200);
@@ -121,8 +130,23 @@ test('active client tournament is persistent, unique, and protected during play'
     );
     assert.ok(storedHashes.rows.every((row) => row.client_secret_hash !== firstCookie.split('=')[1]));
     const firstBoard = assigned[0].body.data.boardNumber;
+    assert.equal(await reservationSeconds(firstBoard), 900);
+    assert.equal((await request('/api/settings', 'PUT', customSettings)).status, 200);
+    await admin.query(
+      `UPDATE "${schema}".tournament_board_clients
+       SET last_heartbeat_at = now() - interval '3 minutes'
+       WHERE tournament_id = $1 AND board_number = $2 AND revoked_at IS NULL`,
+      [first.id, firstBoard],
+    );
+    const timedOut = (await request(`/api/tournaments/${first.id}/clients`, 'GET')).data;
+    assert.equal(timedOut.find((client) => client.boardNumber === firstBoard).online, false);
     const heartbeat = await session(firstCookie);
     assert.equal(heartbeat.body.data.boardNumber, firstBoard);
+    assert.equal(await reservationSeconds(firstBoard), 240);
+    const onlineAgain = (await request(`/api/tournaments/${first.id}/clients`, 'GET')).data;
+    assert.equal(onlineAgain.find((client) => client.boardNumber === firstBoard).online, true);
+    assert.equal((await request('/api/settings', 'PUT', defaultSettings)).status, 200);
+    await session(firstCookie);
     assert.match(heartbeat.cookie, /Max-Age=86400/);
     child.kill();
     await once(child, 'exit');

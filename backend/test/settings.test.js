@@ -39,3 +39,21 @@ test('general settings parser returns only the supported setting shape', () => {
   assert.ok(parsed);
   assert.equal('extra' in parsed, false);
 });
+
+test('timeouts and slide duration must be positive whole numbers with reservation after timeout', () => {
+  for (const [section, key, value] of [
+    ['clientTimeouts', 'offlineMinutes', 0],
+    ['clientTimeouts', 'offlineMinutes', 15],
+    ['clientTimeouts', 'reservationMinutes', 1441],
+    ['broadcasting', 'slideDurationSeconds', 0],
+    ['broadcasting', 'slideDurationSeconds', 1.5],
+  ]) {
+    const settings = structuredClone(DEFAULT_GENERAL_SETTINGS);
+    settings[section][key] = value;
+    assert.equal(parseGeneralSettings(settings), null);
+  }
+  const valid = structuredClone(DEFAULT_GENERAL_SETTINGS);
+  valid.clientTimeouts = { offlineMinutes: 2, reservationMinutes: 4 };
+  valid.broadcasting.slideDurationSeconds = 25;
+  assert.deepEqual(parseGeneralSettings(valid), valid);
+});

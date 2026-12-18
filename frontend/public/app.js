@@ -23,7 +23,9 @@ const DEFAULT_GENERAL_SETTINGS = {
     doubleInMasterInSurchargeMinutes: 3,
     doubleOutMasterOutSurchargeMinutes: 3,
     additionalMinutesPer200Points: 2
-  }
+  },
+  clientTimeouts: { offlineMinutes: 5, reservationMinutes: 15 },
+  broadcasting: { slideDurationSeconds: 10 }
 };
 
 const ruleSelectOptions = {
@@ -414,6 +416,27 @@ function renderGeneralSettingsContent(selectedPersonId = '') {
         </section>
       </form>
 
+      <form class="surface settings-category" id="generalClientTimeoutsForm">
+        <h2>Client-Timeouts</h2>
+        <p class="settings-help">Die Timeout-Anzeige gilt sofort; die Board-Freigabe übernimmt Änderungen beim nächsten Heartbeat. Maximal 24 Stunden.</p>
+        <div class="settings-timeouts-grid">
+          ${settingsNumberInput('clientTimeouts.offlineMinutes', 'Timeout-Anzeige (Minuten)', state.generalSettings.clientTimeouts.offlineMinutes, 1, 1439)}
+          ${settingsNumberInput('clientTimeouts.reservationMinutes', 'Board-Freigabe (Minuten)', state.generalSettings.clientTimeouts.reservationMinutes, 2, 1440)}
+        </div>
+        <div class="settings-form-actions">
+          <button class="button button-primary" type="submit">Client-Timeouts speichern</button>
+        </div>
+      </form>
+
+      <form class="surface settings-category" id="generalBroadcastingForm">
+        <h2>Anzeigedauer Slides</h2>
+        <p class="settings-help">Standarddauer für die spätere Broadcasting-Slideshow.</p>
+        ${settingsNumberInput('broadcasting.slideDurationSeconds', 'Anzeigedauer (Sekunden)', state.generalSettings.broadcasting.slideDurationSeconds, 1)}
+        <div class="settings-form-actions">
+          <button class="button button-primary" type="submit">Anzeigedauer speichern</button>
+        </div>
+      </form>
+
       <article class="surface settings-category">
         <h2>Datenbank-Backup</h2>
         <p class="settings-help">Die Eingabe von URL und Port für ein externes Backup wird zu einem späteren Zeitpunkt ergänzt.</p>
@@ -438,11 +461,11 @@ function settingsSelectOptions(options, selected) {
   `).join('');
 }
 
-function settingsNumberInput(name, label, value, min = 0) {
+function settingsNumberInput(name, label, value, min = 0, max = null) {
   return `
     <div class="settings-field">
       <label for="setting-${name}">${escapeHtml(label)}</label>
-      <input id="setting-${name}" data-setting="${escapeHtml(name)}" type="number" min="${min}" step="1" value="${value}" required>
+      <input id="setting-${name}" data-setting="${escapeHtml(name)}" type="number" min="${min}"${max === null ? '' : ` max="${max}"`} step="1" value="${value}" required>
     </div>
   `;
 }
@@ -532,6 +555,7 @@ function bindGeneralSettingsForms(root) {
       bullOutRule: getValue(`rules.${key}.bullOutRule`)
     });
     return {
+      ...state.generalSettings,
       rules: {
         groupPhase: getRule('groupPhase'),
         groupRanking: Array.from({ length: 4 }, (_item, index) =>
@@ -540,15 +564,14 @@ function bindGeneralSettingsForms(root) {
         endRound: getRule('endRound'),
         endRoundSemifinal: getRule('endRoundSemifinal'),
         endRoundFinal: getRule('endRoundFinal')
-      },
-      timings: state.generalSettings.timings
+      }
     };
   };
   const timingsForm = root.querySelector('#generalTimingsForm');
   const getTimingSettings = () => {
     const getValue = (name) => timingsForm.querySelector(`[data-setting="${name}"]`).value;
     return {
-      rules: state.generalSettings.rules,
+      ...state.generalSettings,
       timings: {
         baseMinutesPerLeg: Number(getValue('timings.baseMinutesPerLeg')),
         doubleInMasterInSurchargeMinutes: Number(getValue('timings.doubleInMasterInSurchargeMinutes')),
@@ -577,6 +600,29 @@ function bindGeneralSettingsForms(root) {
   timingsForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     await saveSettings(getTimingSettings(), 'Die Spielzeiten wurden gespeichert.');
+  });
+  const clientTimeoutsForm = root.querySelector('#generalClientTimeoutsForm');
+  clientTimeoutsForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const offlineMinutes = Number(clientTimeoutsForm.querySelector('[data-setting="clientTimeouts.offlineMinutes"]').value);
+    const reservationMinutes = Number(clientTimeoutsForm.querySelector('[data-setting="clientTimeouts.reservationMinutes"]').value);
+    if (offlineMinutes >= reservationMinutes) {
+      showNotice('Die Board-Freigabe muss später als die Timeout-Anzeige erfolgen.', 'error');
+      return;
+    }
+    await saveSettings({
+      ...state.generalSettings,
+      clientTimeouts: { offlineMinutes, reservationMinutes }
+    }, 'Die Client-Timeouts wurden gespeichert.');
+  });
+  const broadcastingForm = root.querySelector('#generalBroadcastingForm');
+  broadcastingForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const slideDurationSeconds = Number(broadcastingForm.querySelector('[data-setting="broadcasting.slideDurationSeconds"]').value);
+    await saveSettings({
+      ...state.generalSettings,
+      broadcasting: { slideDurationSeconds }
+    }, 'Die Anzeigedauer wurde gespeichert.');
   });
 
   root.querySelector('#cleanupLocalDatabaseButton').addEventListener('click', async (event) => {

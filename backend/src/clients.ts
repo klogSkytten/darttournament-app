@@ -215,7 +215,7 @@ async function rebalanceTournamentMatches(
 
   const assignedClients = await client.query(
     `SELECT id, board_number,
-            COALESCE(last_heartbeat_at > now() - interval '5 minutes', false)
+            COALESCE(last_heartbeat_at > now() - (SELECT (settings->'clientTimeouts'->>'offlineMinutes')::int FROM general_settings WHERE id = 1) * interval '1 minute', false)
               AND reservation_expires_at > now() AND token_expires_at > now() AS online
      FROM tournament_board_clients
      WHERE tournament_id = $1 AND board_number IS NOT NULL AND revoked_at IS NULL
@@ -445,7 +445,7 @@ clientRouter.get('/api/tournaments/:id/clients', async (req, res) => {
     if (!tournament.rowCount) return problem(res, 404, 'TOURNAMENT_NOT_FOUND', 'Turnier nicht gefunden.');
     const result = await database.query(
       `SELECT id AS "clientId", board_number AS "boardNumber",
-              last_heartbeat_at > now() - interval '5 minutes' AS online
+              last_heartbeat_at > now() - (SELECT (settings->'clientTimeouts'->>'offlineMinutes')::int FROM general_settings WHERE id = 1) * interval '1 minute' AS online
        FROM tournament_board_clients
        WHERE tournament_id = $1 AND board_number IS NOT NULL AND revoked_at IS NULL
          AND reservation_expires_at > now() AND token_expires_at > now()
@@ -551,7 +551,7 @@ clientRouter.post('/api/client/session', async (req, res) => {
         }
         const renewed = await client.query(
           `UPDATE tournament_board_clients
-           SET last_heartbeat_at = now(), reservation_expires_at = now() + interval '15 minutes',
+           SET last_heartbeat_at = now(), reservation_expires_at = now() + (SELECT (settings->'clientTimeouts'->>'reservationMinutes')::int FROM general_settings WHERE id = 1) * interval '1 minute',
                active_session_id = COALESCE($2::uuid, active_session_id),
                token_expires_at = now() + interval '24 hours', updated_at = now()
            WHERE id = $1 AND revoked_at IS NULL AND board_number IS NOT NULL
@@ -610,7 +610,7 @@ clientRouter.post('/api/client/session', async (req, res) => {
       `INSERT INTO tournament_board_clients
         (tournament_id, client_secret_hash, board_number, active_session_id,
          last_heartbeat_at, reservation_expires_at, token_expires_at)
-       VALUES ($1, $2, $3, $4, now(), now() + interval '15 minutes', now() + interval '24 hours')`,
+       VALUES ($1, $2, $3, $4, now(), now() + (SELECT (settings->'clientTimeouts'->>'reservationMinutes')::int FROM general_settings WHERE id = 1) * interval '1 minute', now() + interval '24 hours')`,
       [tournament.id, hashToken(newToken), board, sessionId || null],
     );
     await rebalanceTournamentMatches(client, tournament.id);

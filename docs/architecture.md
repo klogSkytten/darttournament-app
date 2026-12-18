@@ -23,8 +23,13 @@ board. New tournaments start with one board; existing board counts are preserved
 Clients register automatically against the active tournament. The backend
 stores a hash of the 24-hour HttpOnly token and assigns the lowest available
 board transactionally. A heartbeat every 15 seconds keeps the assignment
-reserved for fifteen minutes; after five minutes without a heartbeat the admin
-view shows it as in timeout. Disconnecting an idle client immediately revokes
+reserved by default for fifteen minutes; after five minutes without a heartbeat the admin
+view shows it as in timeout. Both values are configurable in whole minutes,
+with board release later than the timeout indicator and at most 24 hours.
+The indicator changes immediately; the reservation duration applies on the
+next heartbeat or registration. The stored slide duration defaults to 10 seconds;
+the broadcasting slideshow itself is not implemented yet.
+Disconnecting an idle client immediately revokes
 its token and releases its board; disconnecting a client with an active game
 is blocked. A client that loses its assignment can request a new one
 explicitly. Expired assignments are released even if a game is in progress;

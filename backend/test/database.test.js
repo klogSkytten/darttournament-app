@@ -336,6 +336,9 @@ test('database bootstrap is repeatable and enforces core relationships', {
       options: `-c search_path=${upgradeSchemaName},public`,
     });
     const existingSettings = structuredClone(DEFAULT_GENERAL_SETTINGS);
+    delete existingSettings.clientTimeouts;
+    delete existingSettings.broadcasting;
+    existingSettings.timings.baseMinutesPerLeg = 8;
     existingSettings.rules.luckyLosers.legsToWin = 2;
     existingSettings.rules.endRound.legsToWin = 2;
     existingSettings.rules.endRoundSemifinal.startingScore = 301;
@@ -380,6 +383,9 @@ test('database bootstrap is repeatable and enforces core relationships', {
     );
     assert.equal(newUpgradedTournament.rows[0].dartboard_count, 1);
     const migratedSettings = await upgradePool.query('SELECT settings FROM general_settings WHERE id = 1');
+    assert.deepEqual(migratedSettings.rows[0].settings.clientTimeouts, { offlineMinutes: 5, reservationMinutes: 15 });
+    assert.deepEqual(migratedSettings.rows[0].settings.broadcasting, { slideDurationSeconds: 10 });
+    assert.equal(migratedSettings.rows[0].settings.timings.baseMinutesPerLeg, 8);
     assert.equal(migratedSettings.rows[0].settings.rules.luckyLosers.legsToWin, 3);
     assert.equal(migratedSettings.rows[0].settings.rules.endRound.legsToWin, 3);
     assert.equal(migratedSettings.rows[0].settings.rules.endRoundSemifinal.startingScore, 501);

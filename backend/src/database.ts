@@ -598,6 +598,23 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
       'INSERT INTO general_settings (id, settings) VALUES (1, $1::jsonb) ON CONFLICT (id) DO NOTHING',
       [JSON.stringify(DEFAULT_GENERAL_SETTINGS)],
     );
+    const clientDisplaySettingsMigration = await client.query(
+      `INSERT INTO schema_migrations (migration_id)
+       VALUES ('20261218_client_display_settings')
+       ON CONFLICT (migration_id) DO NOTHING RETURNING migration_id`,
+    );
+    if (clientDisplaySettingsMigration.rowCount) {
+      await client.query(
+        `UPDATE general_settings SET settings =
+          settings
+          || jsonb_build_object('clientTimeouts',
+            $1::jsonb || COALESCE(settings->'clientTimeouts', '{}'::jsonb))
+          || jsonb_build_object('broadcasting',
+            $2::jsonb || COALESCE(settings->'broadcasting', '{}'::jsonb))
+         WHERE id = 1`,
+        [JSON.stringify(DEFAULT_GENERAL_SETTINGS.clientTimeouts), JSON.stringify(DEFAULT_GENERAL_SETTINGS.broadcasting)],
+      );
+    }
     const ruleDefaultsMigration = await client.query(
       `
         INSERT INTO schema_migrations (migration_id)
