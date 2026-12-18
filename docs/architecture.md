@@ -49,6 +49,8 @@ The client API also returns the total number of planned tournament matches,
 including future brackets, so match numbers use the same zero-padding as the
 admin schedule. Confirmed client results are persisted in the tournament
 results and refreshed in the open admin schedule without replacing its dialog.
+Running matches show sets or legs from the latest client game snapshot; once
+completed, the persisted result is authoritative, including admin corrections.
 
 An assigned client can register individual players or form teams until the
 tournament starts. The backend checks the assignment and tournament status

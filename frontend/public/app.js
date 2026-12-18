@@ -2379,27 +2379,61 @@ function renderMatchSchedule(matches) {
   };
   if (!matches.length) return '<div class="match-placeholder">Für die aktuellen Einstellungen sind keine Spiele vorgesehen.</div>';
   const matchRecords = new Map(state.tournamentMatches.map((match) => [match.matchNumber, match]));
-  return `<ol class="match-table" aria-label="Spielplan">${matches.map((match) => {
+  const sortedMatches = [...matches].sort((first, second) =>
+    compareScheduleMatches(first.number, matchRecords.get(first.number), second.number, matchRecords.get(second.number)));
+  return `<ol class="match-table" aria-label="Spielplan">${sortedMatches.map((match) => {
     const record = matchRecords.get(match.number);
-    const resultText = matchResultText(record);
-    const result = resultText ? `<span class="match-result">${escapeHtml(resultText)}</span>` : '';
+    const result = matchResult(record);
+    const number = formatMatchNumber(match.number, matches.length);
     const content = `
-      <span class="match-number">${formatMatchNumber(match.number, matches.length)}</span>
+      <span class="match-number">${number}</span>
       <span class="match-phase">${escapeHtml(match.phase)} · ${escapeHtml(match.label)}</span>
-      <span class="match-players"><span>${escapeHtml(label(match.first))}</span><span class="match-versus">vs.</span><span>${escapeHtml(label(match.second))}</span></span>
-      ${result}`;
+      <span class="match-players"><span>${escapeHtml(label(match.first))}</span><span class="match-center"><span class="match-score" data-score-slot="1">${result ? escapeHtml(result.first) : ''}</span><span class="match-versus">vs.</span><span class="match-score" data-score-slot="2">${result ? escapeHtml(result.second) : ''}</span></span><span>${escapeHtml(label(match.second))}</span></span>`;
     const editable = record && state.currentTournamentStatus === 'running';
-    return `<li class="match-row">${editable
-      ? `<button class="match-row-action" type="button" data-match-id="${escapeHtml(record.id)}" aria-label="Ergebnis von Spiel ${formatMatchNumber(match.number, matches.length)} bearbeiten">${content}</button>`
+    return `<li class="match-row${record?.status === 'in_progress' ? ' is-running' : ''}" data-match-number="${number}">${editable
+      ? `<button class="match-row-action" type="button" data-match-id="${escapeHtml(record.id)}" data-match-number="${number}" aria-label="${matchResultLabel(number, result, record.status)}">${content}</button>`
       : `<div class="match-row-static">${content}</div>`}</li>`;
   }).join('')}</ol>`;
 }
 
-function matchResultText(record) {
+function matchResult(record) {
   const participants = record?.participants || [];
-  return record?.winnerEntryId && participants.length === 2
-    ? `Sets ${participants[0].setsWon}:${participants[1].setsWon} · Legs ${participants[0].legsWon}:${participants[1].legsWon}`
-    : '';
+  if ((!record?.winnerEntryId && record?.status !== 'in_progress') || participants.length !== 2) return null;
+  const sets = record.rules?.setsToWin > 1;
+  return {
+    first: sets ? participants[0].setsWon : participants[0].legsWon,
+    second: sets ? participants[1].setsWon : participants[1].legsWon,
+    unit: sets ? 'Sets' : 'Legs'
+  };
+}
+
+function matchResultLabel(number, result, status) {
+  return `Ergebnis von Spiel ${number} bearbeiten${status === 'in_progress' ? ' · läuft' : ''}${result ? ` · ${result.unit} ${result.first}:${result.second}` : ''}`;
+}
+
+function compareScheduleMatches(firstNumber, first, secondNumber, second) {
+  return Number(first?.status === 'completed') - Number(second?.status === 'completed')
+    || firstNumber - secondNumber;
+}
+
+function updateMatchScheduleOrder(records) {
+  const table = stepContentElement.querySelector('.match-table');
+  if (!table) return;
+  const rows = Array.from(table.children);
+  rows.forEach((row) => {
+    const record = records.get(Number(row.dataset.matchNumber));
+    row.classList.toggle('is-running', record?.status === 'in_progress');
+  });
+  const sorted = [...rows].sort((first, second) => {
+    const firstNumber = Number(first.dataset.matchNumber);
+    const secondNumber = Number(second.dataset.matchNumber);
+    return compareScheduleMatches(firstNumber, records.get(firstNumber), secondNumber, records.get(secondNumber));
+  });
+  const focused = table.contains(document.activeElement) ? document.activeElement : null;
+  sorted.forEach((row, index) => {
+    if (table.children[index] !== row) table.insertBefore(row, table.children[index]);
+  });
+  if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
 }
 
 function formatMatchNumber(number, totalMatches) {
@@ -2513,19 +2547,18 @@ async function refreshTournamentMatches() {
     state.activeTournamentPhase = result.data.activePhase || null;
     const records = new Map(state.tournamentMatches.map((match) => [match.id, match]));
     stepContentElement.querySelectorAll('.match-table [data-match-id]').forEach((button) => {
-      const text = matchResultText(records.get(button.dataset.matchId));
-      let resultElement = button.querySelector('.match-result');
-      if (!text) {
-        resultElement?.remove();
-      } else {
-        if (!resultElement) {
-          resultElement = document.createElement('span');
-          resultElement.className = 'match-result';
-          button.appendChild(resultElement);
-        }
-        if (resultElement.textContent !== text) resultElement.textContent = text;
-      }
+      const record = records.get(button.dataset.matchId);
+      const score = matchResult(record);
+      const first = button.querySelector('[data-score-slot="1"]');
+      const second = button.querySelector('[data-score-slot="2"]');
+      const firstText = score ? String(score.first) : '';
+      const secondText = score ? String(score.second) : '';
+      if (first && first.textContent !== firstText) first.textContent = firstText;
+      if (second && second.textContent !== secondText) second.textContent = secondText;
+      const ariaLabel = matchResultLabel(button.dataset.matchNumber, score, record?.status);
+      if (button.getAttribute('aria-label') !== ariaLabel) button.setAttribute('aria-label', ariaLabel);
     });
+    updateMatchScheduleOrder(new Map(state.tournamentMatches.map((match) => [match.matchNumber, match])));
   } catch (error) {
     console.error('Could not synchronize tournament matches:', error);
     if (!matchRefreshFailed) {

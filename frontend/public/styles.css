@@ -1137,13 +1137,16 @@ body::before {
 .match-row-static { display: grid; grid-template-columns: 65px minmax(110px, .7fr) minmax(0, 1.8fr); align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); text-align: left; }
 .match-row-action { cursor: pointer; }
 .match-row-action:hover { border-color: var(--prime); background: white; }
+.match-row.is-running .match-row-action,
+.match-row.is-running .match-row-static { border-color: var(--sec); background: rgb(212 175 55 / 16%); box-shadow: inset 4px 0 var(--sec); }
 .match-number { color: var(--ink); font-size: 11px; font-weight: 700; }
 .match-phase { color: var(--muted); font-size: 10px; }
 .match-players { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; color: var(--ink); font-size: 11px; font-weight: 600; }
 .match-players span { min-width: 0; overflow-wrap: anywhere; }
 .match-players span:last-child { text-align: right; }
+.match-center { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .match-versus { color: var(--muted); font-size: 10px; font-weight: 400; }
-.match-result { grid-column: 3; color: var(--prime); font-size: 10px; font-weight: 700; text-align: right; }
+.match-score { color: var(--prime); font-size: 10px; font-weight: 700; }
 .match-placeholder { display: grid; min-height: 102px; place-items: center; border: 1px dashed #cbd5e1; border-radius: 10px; color: var(--muted); font-size: 11px; text-align: center; }
 .match-result-dialog { width: min(520px, calc(100vw - 28px)); max-width: none; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: white; color: var(--ink); box-shadow: 0 24px 70px rgb(15 23 42 / 25%); }
 .match-result-dialog::backdrop { background: rgb(15 23 42 / 50%); }
@@ -1163,7 +1166,6 @@ body::before {
   .match-row-action,
   .match-row-static { grid-template-columns: auto minmax(0, 1fr); gap: 5px 10px; }
   .match-players { grid-column: 1 / -1; }
-  .match-result { grid-column: 1 / -1; text-align: left; }
   .match-result-dialog { padding: 15px; }
   .match-result-header,
   .match-result-row { grid-template-columns: minmax(0, 1fr) 58px 58px; gap: 6px; }

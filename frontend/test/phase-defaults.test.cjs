@@ -85,16 +85,18 @@ test('client results refresh in place without disturbing an open result dialog',
   const dialog = { open: false };
   elements.matchResultDialog = dialog;
   section.innerHTML = 'existing view and inputs';
-  let resultElement = null;
+  const firstScore = { textContent: '' };
+  const secondScore = { textContent: '' };
   const button = {
-    dataset: { matchId: 'match' },
-    querySelector: () => resultElement,
-    appendChild: (element) => { resultElement = element; }
+    dataset: { matchId: 'match', matchNumber: '01' },
+    querySelector: (selector) => selector === '[data-score-slot="1"]' ? firstScore : secondScore,
+    getAttribute: () => button.ariaLabel,
+    setAttribute: (_name, value) => { button.ariaLabel = value; }
   };
   section.querySelectorAll = () => [button];
-  context.document.createElement = () => ({ textContent: '' });
   const updated = {
     id: 'match', winnerEntryId: 'a',
+    rules: { setsToWin: 1 },
     participants: [{ setsWon: 1, legsWon: 3 }, { setsWon: 0, legsWon: 1 }]
   };
   responses['/api/tournaments/t/matches'] = { matches: [updated], activePhase: null };
@@ -106,7 +108,15 @@ test('client results refresh in place without disturbing an open result dialog',
     state.tournamentMatches = [];
   `, context);
   await vm.runInContext('refreshTournamentMatches()', context);
-  assert.equal(resultElement.textContent, 'Sets 1:0 · Legs 3:1');
+  assert.equal(firstScore.textContent, '3');
+  assert.equal(secondScore.textContent, '1');
+  assert.match(button.ariaLabel, /Legs 3:1/);
+  updated.rules.setsToWin = 2;
+  updated.participants[0].setsWon = 2;
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.equal(firstScore.textContent, '2');
+  assert.equal(secondScore.textContent, '0');
+  assert.match(button.ariaLabel, /Sets 2:0/);
   assert.equal(section.innerHTML, 'existing view and inputs');
   const requestCount = requests.length;
   dialog.open = true;
@@ -123,8 +133,159 @@ test('client results refresh in place without disturbing an open result dialog',
   });
   await pending;
   assert.equal(vm.runInContext('state.tournamentMatches.length', context), 1);
-  assert.equal(resultElement.textContent, 'Sets 1:0 · Legs 3:1');
+  assert.equal(firstScore.textContent, '2');
+  assert.equal(secondScore.textContent, '0');
   assert.equal(section.innerHTML, 'existing view and inputs');
+});
+
+test('schedule places only the winning format scores beside versus', async () => {
+  const { context } = await createApp();
+  const markup = vm.runInContext(`
+    state.currentTournamentStatus = 'running';
+    state.tournamentMatches = [
+      { id: 'one', matchNumber: 1, winnerEntryId: 'a', rules: { setsToWin: 1 },
+        participants: [{ setsWon: 1, legsWon: 3 }, { setsWon: 0, legsWon: 2 }] },
+      { id: 'two', matchNumber: 2, winnerEntryId: 'b', rules: { setsToWin: 2 },
+        participants: [{ setsWon: 1, legsWon: 5 }, { setsWon: 2, legsWon: 6 }] },
+      { id: 'three', matchNumber: 3, winnerEntryId: null, rules: { setsToWin: 1 },
+        participants: [{ setsWon: 0, legsWon: 0 }, { setsWon: 0, legsWon: 0 }] }
+    ];
+    renderMatchSchedule([1, 2, 3].map(number => ({
+      number, phase: 'Gruppenphase', label: 'Gruppe A', first: 'Ada', second: 'Ben'
+    })));
+  `, context);
+  const rows = markup.match(/<button[\s\S]*?<\/button>/g);
+  assert.match(rows[0], /data-score-slot="1">3<\/span><span class="match-versus">vs\.<\/span><span class="match-score" data-score-slot="2">2<\/span>/);
+  assert.match(rows[1], /data-score-slot="1">1<\/span><span class="match-versus">vs\.<\/span><span class="match-score" data-score-slot="2">2<\/span>/);
+  assert.match(rows[2], /data-score-slot="1"><\/span><span class="match-versus">vs\.<\/span><span class="match-score" data-score-slot="2"><\/span>/);
+  assert.match(rows[0], /Legs 3:2/);
+  assert.match(rows[1], /Sets 1:2/);
+});
+
+test('running matches show current legs or sets including zero without showing scores for scheduled matches', async () => {
+  const { context } = await createApp();
+  const markup = vm.runInContext(`
+    state.currentTournamentStatus = 'running';
+    state.tournamentMatches = [
+      { id: 'one', matchNumber: 1, status: 'in_progress', winnerEntryId: null, rules: { setsToWin: 1 },
+        participants: [{ setsWon: 0, legsWon: 2 }, { setsWon: 0, legsWon: 0 }] },
+      { id: 'two', matchNumber: 2, status: 'in_progress', winnerEntryId: null, rules: { setsToWin: 2 },
+        participants: [{ setsWon: 1, legsWon: 4 }, { setsWon: 0, legsWon: 3 }] },
+      { id: 'three', matchNumber: 3, status: 'scheduled', winnerEntryId: null, rules: { setsToWin: 1 },
+        participants: [{ setsWon: 0, legsWon: 0 }, { setsWon: 0, legsWon: 0 }] }
+    ];
+    renderMatchSchedule([1, 2, 3].map(number => ({
+      number, phase: 'Gruppenphase', label: 'Gruppe A', first: 'Ada', second: 'Ben'
+    })));
+  `, context);
+  const rows = markup.match(/<button[\s\S]*?<\/button>/g);
+  assert.match(rows[0], /läuft · Legs 2:0/);
+  assert.match(rows[1], /läuft · Sets 1:0/);
+  assert.match(rows[2], /data-score-slot="1"><\/span><span class="match-versus">vs\.<\/span><span class="match-score" data-score-slot="2"><\/span>/);
+});
+
+test('refresh displays and updates a running score without replacing the view', async () => {
+  const { context, responses, selectors } = await createApp();
+  const section = selectors['[data-step-content]'];
+  section.innerHTML = 'existing view';
+  const scores = [{ textContent: '' }, { textContent: '' }];
+  const button = {
+    dataset: { matchId: 'live', matchNumber: '01' },
+    querySelector: (selector) => scores[selector === '[data-score-slot="1"]' ? 0 : 1],
+    getAttribute: () => button.ariaLabel,
+    setAttribute: (_name, value) => { button.ariaLabel = value; }
+  };
+  section.querySelectorAll = () => [button];
+  const match = {
+    id: 'live', matchNumber: 1, status: 'in_progress', winnerEntryId: null,
+    rules: { setsToWin: 1 },
+    participants: [{ legsWon: 0, setsWon: 0 }, { legsWon: 0, setsWon: 0 }]
+  };
+  responses['/api/tournaments/t/matches'] = { matches: [match], activePhase: null };
+  vm.runInContext(`
+    state.currentTournamentId = 't';
+    state.currentTournamentStatus = 'running';
+    state.activeView = 3;
+    state.currentStep = 10;
+  `, context);
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.deepEqual(scores.map((score) => score.textContent), ['0', '0']);
+  match.participants[0].legsWon = 1;
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.deepEqual(scores.map((score) => score.textContent), ['1', '0']);
+  assert.match(button.ariaLabel, /läuft · Legs 1:0/);
+  assert.equal(section.innerHTML, 'existing view');
+});
+
+test('schedule sorts completed matches last and marks running matches', async () => {
+  const { context } = await createApp();
+  const markup = vm.runInContext(`
+    state.currentTournamentStatus = 'running';
+    state.tournamentMatches = [
+      { id: 'one', matchNumber: 1, status: 'completed' },
+      { id: 'two', matchNumber: 2, status: 'in_progress' },
+      { id: 'four', matchNumber: 4, status: 'completed' }
+    ];
+    renderMatchSchedule([4, 3, 1, 2].map(number => ({
+      number, phase: 'Gruppenphase', label: 'Gruppe A', first: 'Ada', second: 'Ben'
+    })));
+  `, context);
+  const rows = [...markup.matchAll(/<li class="([^"]*)" data-match-number="([^"]+)"/g)];
+  assert.deepEqual(rows.map((row) => row[2]), ['02', '03', '01', '04']);
+  assert.equal(rows[0][1], 'match-row is-running');
+  assert.ok(rows.slice(1).every((row) => row[1] === 'match-row'));
+  assert.match(markup, /Ergebnis von Spiel 02 bearbeiten · läuft/);
+});
+
+test('refresh updates highlighting and order without recreating rows or losing focus', async () => {
+  const { context, responses, elements, selectors } = await createApp();
+  const section = selectors['[data-step-content]'];
+  const rows = ['01', '02', '03'].map((number) => ({
+    dataset: { matchNumber: number },
+    running: false,
+    classList: { toggle(_name, enabled) { rowFor(number).running = enabled; } }
+  }));
+  const rowFor = (number) => rows.find((row) => row.dataset.matchNumber === number);
+  const focus = { focus() { context.document.activeElement = focus; } };
+  context.document.activeElement = focus;
+  const table = {
+    children: [...rows],
+    contains: (element) => element === focus,
+    insertBefore(row, before) {
+      this.children.splice(this.children.indexOf(row), 1);
+      this.children.splice(this.children.indexOf(before), 0, row);
+      context.document.activeElement = null;
+    }
+  };
+  section.querySelector = (selector) => selector === '.match-table' ? table : null;
+  section.querySelectorAll = () => [];
+  responses['/api/tournaments/t/matches'] = {
+    matches: [
+      { id: 'a', matchNumber: 1, status: 'completed' },
+      { id: 'b', matchNumber: 2, status: 'in_progress' }
+    ], activePhase: null
+  };
+  vm.runInContext(`
+    state.currentTournamentId = 't';
+    state.currentTournamentStatus = 'running';
+    state.activeView = 3;
+    state.currentStep = 10;
+  `, context);
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.deepEqual(table.children.map((row) => row.dataset.matchNumber), ['02', '03', '01']);
+  assert.equal(rows[1].running, true);
+  assert.equal(context.document.activeElement, focus);
+  const dialog = { open: true };
+  elements.matchResultDialog = dialog;
+  responses['/api/tournaments/t/matches'].matches[1].status = 'completed';
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.deepEqual(table.children.map((row) => row.dataset.matchNumber), ['02', '03', '01']);
+  assert.equal(rows[1].running, true);
+  dialog.open = false;
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.deepEqual(table.children.map((row) => row.dataset.matchNumber), ['03', '01', '02']);
+  assert.equal(rows[1].running, false);
+  assert.equal(context.document.activeElement, focus);
 });
 
 test('match refresh ignores a response superseded by a newer data load', async () => {

@@ -654,6 +654,74 @@ test('renaming a reused team preserves its identity and rolls back name conflict
     assert.equal(afterCompletion.data.totalMatches, 10);
     assert.ok(!afterCompletion.data.matches.some((match) => match.id === activeMatch.id));
 
+    await put(`/api/tournaments/${runningTournament.id}/matches/${activeMatch.id}/result`, {
+      results: [
+        { tournamentEntryId: activeMatch.participants[0].tournamentEntryId, setsWon: 0, legsWon: 0 },
+        { tournamentEntryId: activeMatch.participants[1].tournamentEntryId, setsWon: 1, legsWon: 1 },
+      ],
+    });
+    const correctedMatches = await (await fetch(`${base}/api/tournaments/${runningTournament.id}/matches`)).json();
+    const correctedMatch = correctedMatches.data.matches.find((match) => match.id === activeMatch.id);
+    assert.equal(correctedMatch.winnerEntryId, activeMatch.participants[1].tournamentEntryId);
+    assert.deepEqual(correctedMatch.participants.map(({ setsWon, legsWon }) => [setsWon, legsWon]), [[0, 0], [1, 1]]);
+
+    await admin.query(
+      `UPDATE "${schema}".tournament_phase_rules SET sets_to_win = 2
+       WHERE phase_id = (SELECT phase_id FROM "${schema}".tournament_matches WHERE id = $1)`,
+      [activeMatch.id],
+    );
+    const liveMatch = afterCompletion.data.matches.find((match) => match.status === 'scheduled');
+    const livePath = `${base}/api/client/matches/${liveMatch.id}`;
+    const liveInitialResponse = await fetch(`${livePath}/game`, { headers: nextHeaders });
+    assert.equal(liveInitialResponse.status, 200);
+    const liveInitial = (await liveInitialResponse.json()).data;
+    const liveSetup = await fetch(`${livePath}/start`, {
+      method: 'PUT', headers: nextHeaders,
+      body: JSON.stringify({
+        expectedRevision: 0,
+        teamFirstThrowers: Object.fromEntries(liveInitial.match.parties.map((party) => [party.id, party.members[0].id])),
+        bullOffWinnerEntryId: liveMatch.participants[0].tournamentEntryId,
+      }),
+    });
+    assert.equal(liveSetup.status, 200);
+    const liveVisit = async (revision, darts) => {
+      const response = await fetch(`${livePath}/visits`, {
+        method: 'POST', headers: nextHeaders, body: JSON.stringify({ expectedRevision: revision, darts }),
+      });
+      const body = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(body));
+      return body.data.game;
+    };
+    await liveVisit(1, Array.from({ length: 3 }, () => ({ kind: 'number', value: 20, multiplier: 3 })));
+    await liveVisit(2, Array.from({ length: 3 }, () => ({ kind: 'number', value: 0, multiplier: 1 })));
+    const liveAfterCheckout = await liveVisit(3, [
+      { kind: 'number', value: 20, multiplier: 3 },
+      { kind: 'number', value: 11, multiplier: 3 },
+      { kind: 'number', value: 14, multiplier: 2 },
+    ]);
+    assert.equal(liveAfterCheckout.status, 'playing');
+    const liveAdminMatch = async () => {
+      const matches = await (await fetch(`${base}/api/tournaments/${runningTournament.id}/matches`)).json();
+      return matches.data.matches.find((match) => match.id === liveMatch.id);
+    };
+    const liveScore = await liveAdminMatch();
+    assert.equal(liveScore.status, 'in_progress');
+    assert.equal(liveScore.winnerEntryId, null);
+    assert.deepEqual(liveScore.participants.map(({ setsWon, legsWon }) => [setsWon, legsWon]), [[1, 1], [0, 0]]);
+    const liveCorrection = await fetch(`${livePath}/visits/3`, {
+      method: 'PUT', headers: nextHeaders,
+      body: JSON.stringify({
+        expectedRevision: liveAfterCheckout.revision,
+        darts: [
+          { kind: 'number', value: 20, multiplier: 3 },
+          { kind: 'number', value: 11, multiplier: 3 },
+          { kind: 'number', value: 14, multiplier: 1 },
+        ],
+      }),
+    });
+    assert.equal(liveCorrection.status, 200);
+    assert.deepEqual((await liveAdminMatch()).participants.map(({ setsWon, legsWon }) => [setsWon, legsWon]), [[0, 0], [0, 0]]);
+
     await admin.query(`UPDATE "${schema}".tournaments SET status = 'finished' WHERE id = $1`, [runningTournament.id]);
     const largeTournament = (await post('/api/tournaments', { name: 'Large group' })).data;
     const peopleResult = await scopedDatabase.query(`

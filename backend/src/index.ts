@@ -890,8 +890,12 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
           tpr.start_rule, tpr.checkout_rule, tpr.bull_out_rule,
           tmp.slot, tmp.tournament_entry_id,
           COALESCE(team.name, concat_ws(' ', person.first_name, person.last_name)) AS participant_name,
-          COALESCE(ter.sets_won, 0) AS sets_won,
-          COALESCE(ter.legs_won, 0) AS legs_won,
+          CASE WHEN tm.status = 'in_progress'
+            THEN COALESCE((tmgs.snapshot->'setsWon'->>tmp.tournament_entry_id::text)::int, ter.sets_won, 0)
+            ELSE COALESCE(ter.sets_won, 0) END AS sets_won,
+          CASE WHEN tm.status = 'in_progress'
+            THEN COALESCE((tmgs.snapshot->'legsWon'->>tmp.tournament_entry_id::text)::int, ter.legs_won, 0)
+            ELSE COALESCE(ter.legs_won, 0) END AS legs_won,
           tmr.tournament_entry_id AS winner_entry_id
         FROM tournament_matches tm
         JOIN tournament_phases tp ON tp.id = tm.phase_id
@@ -902,6 +906,7 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
         LEFT JOIN teams team ON team.id = te.team_id
         LEFT JOIN tournament_match_entry_results ter
           ON ter.match_id = tm.id AND ter.tournament_entry_id = tmp.tournament_entry_id
+        LEFT JOIN tournament_match_game_states tmgs ON tmgs.match_id = tm.id
         LEFT JOIN tournament_match_results tmr ON tmr.match_id = tm.id
         WHERE tm.tournament_id = $1
         ORDER BY tm.match_number, tmp.slot
