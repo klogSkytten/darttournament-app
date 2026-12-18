@@ -444,6 +444,64 @@ app.get('/api/client/tournament', async (_req, res) => {
   }
 });
 
+app.get('/api/broadcast/tournament', async (_req, res) => {
+  try {
+    const result = await database.query(
+      `SELECT id, name, status, draw, broadcast_options, broadcast_draw_opened, broadcast_draw_preview
+       FROM tournaments WHERE client_active`,
+    );
+    return res.status(200).json({ ok: true, data: result.rows[0] ?? null });
+  } catch (error) {
+    console.error('Failed to load broadcast tournament:', error);
+    return res.status(500).json({ ok: false, message: 'Could not load broadcast tournament' });
+  }
+});
+
+const broadcastOptionNames = new Set([
+  'broadcastWelcomeMessage', 'broadcastDraw', 'broadcastNextMatches',
+  'broadcastCurrentMatches', 'broadcastCurrentResults', 'broadcastLuckyLosers',
+  'broadcastPlacementRound',
+]);
+
+app.patch('/api/tournaments/:id/broadcast', async (req, res) => {
+  if (!uuidPattern.test(req.params.id)) {
+    return res.status(400).json({ ok: false, message: 'Tournament ID is invalid' });
+  }
+  const { option, enabled, drawOpened, preview } = req.body ?? {};
+  const optionChange = typeof option === 'string' && broadcastOptionNames.has(option)
+    && typeof enabled === 'boolean' && drawOpened === undefined && preview === undefined;
+  const drawChange = drawOpened === true && option === undefined && enabled === undefined
+    && preview && typeof preview === 'object' && !Array.isArray(preview)
+    && typeof preview.groupPhaseEnabled === 'boolean'
+    && Number.isSafeInteger(preview.groupCount)
+    && preview.groupCount >= 1 && preview.groupCount <= 256;
+  if (!optionChange && !drawChange) {
+    return res.status(400).json({ ok: false, message: 'Broadcast settings are invalid' });
+  }
+  try {
+    const result = optionChange
+      ? await database.query(
+        `UPDATE tournaments SET broadcast_options = jsonb_set(broadcast_options, ARRAY[$2::text], to_jsonb($3::boolean))
+         WHERE id = $1 RETURNING broadcast_options, broadcast_draw_opened`,
+        [req.params.id, option, enabled],
+      )
+      : await database.query(
+        `UPDATE tournaments SET broadcast_draw_opened = true, broadcast_draw_preview = $2::jsonb
+         WHERE id = $1 AND client_active AND status IN ('draft', 'open')
+         RETURNING broadcast_options, broadcast_draw_opened`,
+        [req.params.id, JSON.stringify({
+          groupPhaseEnabled: preview.groupPhaseEnabled,
+          groupCount: preview.groupCount,
+        })],
+      );
+    if (!result.rowCount) return res.status(404).json({ ok: false, message: 'Active tournament not found' });
+    return res.status(200).json({ ok: true, data: result.rows[0] });
+  } catch (error) {
+    console.error('Failed to update broadcast settings:', error);
+    return res.status(500).json({ ok: false, message: 'Could not update broadcast settings' });
+  }
+});
+
 app.put('/api/tournaments/:id/client-activation', async (req, res) => {
   if (!uuidPattern.test(req.params.id)) {
     return res.status(400).json({ ok: false, message: 'Tournament ID is invalid' });
@@ -885,6 +943,7 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
       `
         SELECT
           tm.id, tm.match_number, tm.round_number, tm.board_number, tm.status AS match_status,
+          tmgs.snapshot AS game_snapshot,
           tp.phase_type, tp.name AS phase_name, tp.status AS phase_status,
           tpr.sets_to_win, tpr.legs_to_win, tpr.starting_score,
           tpr.start_rule, tpr.checkout_rule, tpr.bull_out_rule,
@@ -936,6 +995,7 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
             bullOutRule: row.bull_out_rule,
           },
           winnerEntryId: row.winner_entry_id,
+          ...(req.query.broadcast === '1' ? { snapshot: row.game_snapshot } : {}),
           participants: [],
         };
         matchesById.set(row.id as string, match);
@@ -2023,6 +2083,7 @@ app.get('/api/tournaments/:tournamentId/entries', async (req, res) => {
           te.team_id,
           p.first_name AS person_first_name,
           p.last_name AS person_last_name,
+          p.nickname AS person_nickname,
           team.name AS team_name,
           te.created_at,
           COALESCE(participant_members.members, '[]'::json) AS members

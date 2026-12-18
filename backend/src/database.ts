@@ -66,6 +66,17 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
       ALTER TABLE tournaments
         ADD COLUMN IF NOT EXISTS client_active BOOLEAN NOT NULL DEFAULT false;
 
+      ALTER TABLE tournaments
+        ADD COLUMN IF NOT EXISTS broadcast_options JSONB NOT NULL DEFAULT '{}'::jsonb
+        CHECK (jsonb_typeof(broadcast_options) = 'object');
+
+      ALTER TABLE tournaments
+        ADD COLUMN IF NOT EXISTS broadcast_draw_opened BOOLEAN NOT NULL DEFAULT false;
+
+      ALTER TABLE tournaments
+        ADD COLUMN IF NOT EXISTS broadcast_draw_preview JSONB
+        CHECK (broadcast_draw_preview IS NULL OR jsonb_typeof(broadcast_draw_preview) = 'object');
+
       CREATE UNIQUE INDEX IF NOT EXISTS tournaments_one_client_active
         ON tournaments (client_active) WHERE client_active;
 

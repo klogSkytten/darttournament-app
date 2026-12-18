@@ -70,7 +70,7 @@ const state = {
 const noticeElement = document.getElementById('notice');
 const stepContentElement = document.querySelector('[data-step-content]');
 const stepNavigationElement = document.querySelector('[data-step-nav]');
-const broadcastIsActive = false;
+let broadcastIsActive = false;
 let noticeTimeout;
 
 const statusIcons = {
@@ -117,10 +117,10 @@ async function checkJsonEndpoint(url, isAvailable) {
 
 async function checkBroadcastEndpoint() {
   try {
-    const response = await fetch('/display', { method: 'HEAD', cache: 'no-store' });
-    return response.ok
-      ? { available: true, detail: '' }
-      : { available: false, detail: `HTTP ${response.status}` };
+    const response = await fetch('/display/status', { cache: 'no-store' });
+    if (!response.ok) return { available: false, detail: `HTTP ${response.status}` };
+    const data = await response.json();
+    return { available: true, active: data.active === true, detail: '' };
   } catch (error) {
     return { available: false, detail: error.message || 'Verbindung fehlgeschlagen' };
   }
@@ -149,6 +149,7 @@ async function refreshHeaderStatuses() {
   );
 
   const broadcastStatus = document.getElementById('broadcastStatus');
+  broadcastIsActive = broadcast.active === true;
   const broadcastState = broadcast.available
     ? (broadcastIsActive ? 'is-available' : 'is-idle')
     : 'is-unavailable';
@@ -158,7 +159,7 @@ async function refreshHeaderStatuses() {
       ? 'Broadcasting: aktiv'
       : 'Broadcasting: erreichbar, nicht aktiv';
   setServiceStatus(broadcastStatus, broadcastState, broadcastLabel, broadcast.detail, null);
-  broadcastStatus.disabled = !broadcast.available || !broadcastIsActive;
+  broadcastStatus.disabled = !broadcast.available;
 }
 
 function escapeHtml(value) {
@@ -263,6 +264,26 @@ function setActiveView(viewId) {
   }
   if (state.activeView === 2) loadSettingsView();
   hideNotice();
+  if (parsedId === 7 && state.currentTournamentId
+    && !['running', 'finished'].includes(state.currentTournamentStatus)) {
+    void activateBroadcastDraw(state.currentTournamentId);
+  }
+}
+
+async function activateBroadcastDraw(tournamentId) {
+  try {
+    const active = await apiRequest('/api/client/tournament');
+    if (active.data?.id !== tournamentId || state.currentTournamentId !== tournamentId) return;
+    await apiRequest(`/api/tournaments/${encodeURIComponent(tournamentId)}/broadcast`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        drawOpened: true,
+        preview: { groupPhaseEnabled: state.configuration.groupPhaseEnabled !== false, groupCount: currentGroupCount() }
+      })
+    });
+  } catch (error) {
+    showNotice(`Dashboard-Auslosung konnte nicht aktiviert werden: ${error.message}`, 'error');
+  }
 }
 
 function settingsSelect(name, label, value, options) {
@@ -2090,9 +2111,9 @@ function renderBroadcastingStep(section) {
     { id: 'broadcastDraw', label: 'Auslosung', description: 'Zeigt die Auslosung.' },
     { id: 'broadcastNextMatches', label: 'Nächste Partien', description: 'Zeigt die Partien, die als nächstes anstehen.' },
     { id: 'broadcastCurrentMatches', label: 'Aktuelle Spiele', description: 'Zeigt den Zwischenstand der Partien, die gerade laufen.' },
-    { id: 'broadcastHighscores', label: 'Highscores', description: 'Zeigt die Highscores dieses Turniers.', disabled: !placementPhaseEnabled },
+    { id: 'broadcastHighscores', label: 'Highscores', description: 'Wird später verfügbar sein.', disabled: true },
     { id: 'broadcastCurrentResults', label: 'Ergebnisse Gruppenphase', description: 'Zeigt die Ergebnisse der Gruppenphase.', disabled: !groupPhaseEnabled },
-    { id: 'broadcastPlacementQualification', label: 'Endrunden-Qualifikation', description: 'Zeigt die Qualifikanten für die Endrunde.', disabled: !groupPhaseEnabled || !placementPhaseEnabled },
+    { id: 'broadcastPlacementQualification', label: 'Endrunden-Qualifikation', description: 'Wird später verfügbar sein.', disabled: true },
     { id: 'broadcastLuckyLosers', label: 'Ergebnisse Lucky Losers', description: 'Zeigt die Ergebnisse der Lucky Loosers.', disabled: !luckyLosersEnabled },
     { id: 'broadcastPlacementRound', label: 'Ergebnisse Endrunde', description: 'Zeigt die Ergebnisse der Endrunde.', disabled: !placementPhaseEnabled }
   ];
@@ -2103,7 +2124,7 @@ function renderBroadcastingStep(section) {
         ${broadcastOptions.map(({ id, label, description, disabled }) => `
           <div class="option-row">
             <div class="option-copy"><strong>${label}</strong><span>${description}</span></div>
-            <label class="toggle" aria-label="${label} anzeigen"><input id="${id}" type="checkbox" data-config${disabled ? ' disabled' : ''} checked><span class="toggle-track"></span></label>
+            <label class="toggle" aria-label="${label} anzeigen"><input id="${id}" type="checkbox" data-config${disabled ? ' disabled' : ''}${['broadcastHighscores', 'broadcastPlacementQualification'].includes(id) ? '' : ' checked'}><span class="toggle-track"></span></label>
           </div>
         `).join('')}
       </div>
@@ -3044,7 +3065,12 @@ function bindStepActions() {
       state.currentTournamentStatus = tournament.status || 'draft';
       state.participationFeeEnabled = tournament.participation_fee_enabled === true;
       state.configuration.boardCount = tournament.dartboard_count ? String(tournament.dartboard_count) : '';
-      if (!isEditing) state.clientConnections = [];
+      if (!isEditing) {
+        state.clientConnections = [];
+        Object.keys(state.configuration).filter((key) => key.startsWith('broadcast'))
+          .forEach((key) => { delete state.configuration[key]; });
+        Object.assign(state.configuration, tournament.broadcast_options || {});
+      }
       await loadData();
       if (!isEditing) {
         try {
@@ -3128,6 +3154,33 @@ function bindStepActions() {
     control.addEventListener('change', async () => {
       const configKey = control.type === 'radio' ? control.name : control.id;
       if (!configKey || (control.type === 'radio' && !control.checked)) return;
+      if (configKey.startsWith('broadcast')) {
+        const previousValue = state.configuration[configKey] !== false;
+        const tournamentId = state.currentTournamentId;
+        if (!tournamentId) {
+          control.checked = previousValue;
+          showNotice('Bitte zuerst ein Turnier auswählen.', 'warning');
+          return;
+        }
+        control.disabled = true;
+        try {
+          await apiRequest(`/api/tournaments/${encodeURIComponent(tournamentId)}/broadcast`, {
+            method: 'PATCH',
+            body: JSON.stringify({ option: configKey, enabled: control.checked })
+          });
+          const tournament = state.tournaments.find((item) => item.id === tournamentId);
+          if (tournament) {
+            tournament.broadcast_options = { ...tournament.broadcast_options, [configKey]: control.checked };
+          }
+          if (state.currentTournamentId === tournamentId) state.configuration[configKey] = control.checked;
+        } catch (error) {
+          control.checked = previousValue;
+          showNotice(`Broadcasting-Einstellung konnte nicht gespeichert werden: ${error.message}`, 'error');
+        } finally {
+          control.disabled = false;
+        }
+        return;
+      }
       if (configKey === 'boardCount') {
         const previousValue = state.configuration.boardCount ?? '';
         const tournamentId = state.currentTournamentId;
@@ -3549,6 +3602,9 @@ async function openTournament(id) {
     resetTournamentRuleConfiguration();
     resetPhaseDefaults(currentTournamentEntries().length);
   }
+  Object.keys(state.configuration).filter((key) => key.startsWith('broadcast'))
+    .forEach((key) => { delete state.configuration[key]; });
+  Object.assign(state.configuration, tournament.broadcast_options || {});
   state.currentTournamentName = tournament.name;
   state.currentTournamentDate = tournament.tournament_date;
   state.currentTournamentStatus = tournament.status || 'draft';
@@ -3668,9 +3724,10 @@ document.addEventListener('click', async (event) => {
 });
 
 document.getElementById('broadcastStatus').addEventListener('click', () => {
-  if (!broadcastIsActive || document.getElementById('broadcastStatus').disabled) return;
-  const displayWindow = window.open('/display', '_blank', 'noopener,noreferrer');
-  if (!displayWindow) showNotice('Das Broadcasting-Fenster wurde vom Browser blockiert.', 'error');
+  if (document.getElementById('broadcastStatus').disabled) return;
+  const displayWindow = window.open('/display', '_blank');
+  if (displayWindow) displayWindow.opener = null;
+  else showNotice('Das Broadcasting-Fenster wurde vom Browser blockiert.', 'error');
 });
 
 resetPhaseDefaults(0);

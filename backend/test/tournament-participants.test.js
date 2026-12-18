@@ -498,6 +498,13 @@ test('renaming a reused team preserves its identity and rolls back name conflict
     const visitBody = await visitResponse.json();
     assert.equal(visitResponse.status, 200, JSON.stringify(visitBody));
     const savedGame = visitBody.data.game;
+    const liveAdminMatches = await (await fetch(`${base}/api/tournaments/${runningTournament.id}/matches`)).json();
+    assert.equal(Object.hasOwn(liveAdminMatches.data.matches.find((match) => match.id === activeMatch.id), 'snapshot'), false);
+    const broadcastMatches = await (await fetch(`${base}/api/tournaments/${runningTournament.id}/matches?broadcast=1`)).json();
+    const broadcastSnapshot = broadcastMatches.data.matches.find((match) => match.id === activeMatch.id).snapshot;
+    for (const key of ['remainingScores', 'playerStats', 'legsWon', 'setsWon']) {
+      assert.deepEqual(broadcastSnapshot[key], savedGame.snapshot[key]);
+    }
 
     await admin.query(
       `UPDATE "${schema}".tournament_board_clients

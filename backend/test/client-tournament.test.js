@@ -75,6 +75,16 @@ test('active client tournament is persistent, unique, and protected during play'
     assert.equal((await admin.query(`SELECT count(*)::int AS count FROM "${schema}".tournaments WHERE client_active`)).rows[0].count, 1);
     assert.equal((await request(activationPath(first.id), 'PUT')).data.activated, true);
     assert.equal((await request('/api/client/tournament', 'GET')).data.id, first.id);
+    const broadcastPath = `/api/tournaments/${first.id}/broadcast`;
+    assert.equal((await request(broadcastPath, 'PATCH', { option: 'broadcastNextMatches', enabled: false })).status, 200);
+    assert.equal((await request(broadcastPath, 'PATCH', { option: 'unknown', enabled: true })).status, 400);
+    assert.equal((await request(broadcastPath, 'PATCH', {
+      drawOpened: true, preview: { groupPhaseEnabled: true, groupCount: 3 },
+    })).status, 200);
+    const broadcast = (await request('/api/broadcast/tournament', 'GET')).data;
+    assert.equal(broadcast.broadcast_options.broadcastNextMatches, false);
+    assert.equal(broadcast.broadcast_draw_opened, true);
+    assert.deepEqual(broadcast.broadcast_draw_preview, { groupPhaseEnabled: true, groupCount: 3 });
 
     const boardPath = `/api/tournaments/${first.id}/boards`;
     assert.equal((await request(boardPath, 'PUT', { count: 0 })).status, 422);
@@ -151,6 +161,9 @@ test('active client tournament is persistent, unique, and protected during play'
     child.kill();
     await once(child, 'exit');
     await startBackend();
+    const restoredBroadcast = (await request('/api/broadcast/tournament', 'GET')).data;
+    assert.equal(restoredBroadcast.broadcast_options.broadcastNextMatches, false);
+    assert.equal(restoredBroadcast.broadcast_draw_opened, true);
     assert.equal((await session(firstCookie)).body.data.boardNumber, firstBoard);
     assert.equal((await request(boardPath, 'PUT', { count: 1 })).code, 'BOARD_IN_USE');
 
@@ -166,12 +179,14 @@ test('active client tournament is persistent, unique, and protected during play'
     assert.equal((await clientRequest('/api/client/participants', 'POST', {
       newPerson: { firstName: 'No', lastName: 'Token', gender: 'm' },
     }, '')).status, 401);
-    const ada = (await request('/api/persons', 'POST', { firstName: 'Ada', lastName: 'Test', gender: 'w' })).data;
+    const ada = (await request('/api/persons', 'POST', { firstName: 'Ada', lastName: 'Test', nickname: 'A', gender: 'w' })).data;
     const bea = (await request('/api/persons', 'POST', { firstName: 'Bea', lastName: 'Test', gender: 'w' })).data;
     const dana = (await request('/api/persons', 'POST', { firstName: 'Dana', lastName: 'Test', gender: 'w' })).data;
     const team = (await request('/api/teams', 'POST', { name: 'Bestehendes Team', personIds: [ada.id, bea.id] })).data;
     assert.equal((await request('/api/tournament-participants', 'POST', { tournamentId: first.id, personId: dana.id })).status, 201);
     assert.equal((await clientRequest('/api/client/participants', 'POST', { personId: ada.id, tournamentId: second.id })).status, 201);
+    const broadcastEntries = (await request(`/api/tournaments/${first.id}/entries`, 'GET')).data;
+    assert.equal(broadcastEntries.find((entry) => entry.person_id === ada.id).person_nickname, 'A');
     let options = (await clientRequest('/api/client/registration-options', 'GET')).data;
     assert.equal(options.persons.find((person) => person.id === ada.id).registered, true);
     assert.equal(options.persons.find((person) => person.id === bea.id).registered, false);

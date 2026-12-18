@@ -27,8 +27,7 @@ reserved by default for fifteen minutes; after five minutes without a heartbeat 
 view shows it as in timeout. Both values are configurable in whole minutes,
 with board release later than the timeout indicator and at most 24 hours.
 The indicator changes immediately; the reservation duration applies on the
-next heartbeat or registration. The stored slide duration defaults to 10 seconds;
-the broadcasting slideshow itself is not implemented yet.
+next heartbeat or registration.
 Disconnecting an idle client immediately revokes
 its token and releases its board; disconnecting a client with an active game
 is blocked. A client that loses its assignment can request a new one
@@ -63,6 +62,30 @@ individuals are excluded from the participant choice but remain selectable as
 team partners. The admin participant view
 also refreshes while open. The header counts online clients of the active
 tournament, excluding offline reservations.
+
+Broadcasting displays the client-active tournament, even after the admin
+browser closes. It polls the backend for changes and uses the configured slide
+duration, which defaults to ten seconds. Before the tournament starts, opening
+the draw step permanently switches that tournament's display from welcome to
+draw; after the start, enabled slides rotate in the admin's listed order.
+Changes to slide selection take effect at the next rotation. Large lists,
+groups and brackets are split across slides; an empty selection shows a blank
+screen. Highscores and final qualification are not yet available.
+The footer remains visible between slides and displays the broadcasting
+package version.
+
+The display sends a heartbeat to the broadcasting service every five seconds;
+the admin status is active while at least one display has a recent heartbeat.
+The service drops a display after twenty seconds without one. The display uses
+the frontend's wordmark and board watermark via the same Traefik origin.
+Group standings use the saved group ranking criteria and confirmed match
+results. A qualification place that is tied at the cutoff is not highlighted
+until the tie is resolved; missing averages do not break ties. Final and Lucky Losers brackets are shown only
+after all group matches are complete. The backend does not yet advance later
+phases or determine their participants; until it does, those brackets show
+their seeded placeholders rather than invented results. The next-matches list
+currently contains the scheduled and active matches persisted by the backend,
+not the frontend's preview of uncreated later-phase matches.
 
 The client image includes copies of the frontend branding, watermark and avatar
 assets so it can serve its own interface. Keep these copies synchronized when

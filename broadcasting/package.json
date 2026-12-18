@@ -1,11 +1,11 @@
 {
   "name": "darttournament-broadcasting",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.3.0",
   "scripts": {
     "dev": "node src/index.js",
     "start": "node src/index.js",
-    "test": "echo \"No tests yet\""
+    "test": "node --test"
   },
   "dependencies": {
     "express": "^4.19.2"

@@ -79,6 +79,36 @@ async function createApp() {
   return { context, responses, requests, elements, selectors, documentHandlers };
 }
 
+test('broadcast options are restored per tournament and unavailable slides are disabled', async () => {
+  const { context, responses } = await createApp();
+  responses['/api/tournaments'] = [
+    { id: 'one', name: 'One', status: 'open', broadcast_options: { broadcastNextMatches: false } },
+    { id: 'two', name: 'Two', status: 'open', broadcast_options: { broadcastCurrentMatches: false } }
+  ];
+  await vm.runInContext('loadData()', context);
+  await vm.runInContext("openTournament('one')", context);
+  assert.equal(vm.runInContext('state.configuration.broadcastNextMatches', context), false);
+  await vm.runInContext("openTournament('two')", context);
+  assert.equal(vm.runInContext('state.configuration.broadcastNextMatches', context), undefined);
+  assert.equal(vm.runInContext('state.configuration.broadcastCurrentMatches', context), false);
+  const markup = vm.runInContext("renderBroadcastingStep({id: 9, title: 'Broadcasting'})", context);
+  assert.match(markup, /id="broadcastHighscores"[^>]* disabled>/);
+  assert.match(markup, /id="broadcastPlacementQualification"[^>]* disabled>/);
+});
+
+test('opening the draw notifies broadcasting only for the active tournament', async () => {
+  const { context, responses, requests } = await createApp();
+  vm.runInContext("state.currentTournamentId = 't'; state.configuration.groupCount = '3'", context);
+  responses['/api/client/tournament'] = { id: 't' };
+  await vm.runInContext("activateBroadcastDraw('t')", context);
+  const sent = requests.find((request) => request.url === '/api/tournaments/t/broadcast');
+  assert.deepEqual(JSON.parse(sent.options.body), { drawOpened: true, preview: { groupPhaseEnabled: true, groupCount: 3 } });
+  responses['/api/client/tournament'] = { id: 'other' };
+  const count = requests.length;
+  await vm.runInContext("activateBroadcastDraw('t')", context);
+  assert.equal(requests.slice(count).filter((request) => request.url.endsWith('/broadcast')).length, 0);
+});
+
 test('client results refresh in place without disturbing an open result dialog', async () => {
   const { context, responses, requests, elements, selectors } = await createApp();
   const section = selectors['[data-step-content]'];
