@@ -522,18 +522,21 @@ function renderGame() {
           && Number(route.dartsRequired) <= availableDarts)
         .sort((first, second) => Number(first.dartsRequired) - Number(second.dartsRequired))[0]
       : null;
-    const lastVisitButton = lastVisit ? `
-      <button type="button" class="game-score-last-visit" data-action="correct-visit"
-        data-turn="${lastVisit.turnNumber}" aria-label="Letzte Aufnahme von ${escapeHtml(partyName(party))} korrigieren">
+    const lastVisitDisplay = lastVisit ? `
+      <span class="game-score-last-visit">
         ${lastVisit.darts.map((dart) => `<span class="game-dart">${escapeHtml(displayDart(dart))}</span>`).join('')}
         ${lastVisit.wasBust ? '<span class="game-dart is-bust">Bust</span>' : ''}
-      </button>` : '';
-    const checkoutRouteBadges = `<div class="game-checkout-route"${checkoutRoute
+      </span>` : '';
+    const checkoutRouteBadges = `<span class="game-checkout-route"${checkoutRoute
       ? ` aria-label="Checkout-Weg: ${escapeHtml(checkoutRoute.route.join(', '))}"`
       : ' aria-hidden="true"'}>${checkoutRoute
         ? checkoutRoute.route.map((dart) => `<span>${escapeHtml(dart)}</span>`).join('')
-        : ''}</div>`;
-    return `<div class="game-score${party.id === currentEntryId ? ' is-current' : ''}">
+        : ''}</span>`;
+    const scoreTag = lastVisit ? 'button' : 'div';
+    const correctionAttributes = lastVisit
+      ? ` type="button" data-action="correct-visit" data-turn="${lastVisit.turnNumber}"`
+      : '';
+    return `<${scoreTag} class="game-score${party.id === currentEntryId ? ' is-current' : ''}"${correctionAttributes}>
       <strong class="game-score-name">${escapeHtml(partyName(party))}</strong>
       <strong class="game-score-record">${snapshot.setsWon[party.id]} Sets - ${snapshot.legsWon[party.id]} Legs</strong>
       <span class="game-score-average">
@@ -541,9 +544,10 @@ function renderGame() {
         <span>${averageText}</span>
       </span>
       <strong class="game-score-remaining">${remainingScore}</strong>
-      ${lastVisitButton}
+      ${lastVisitDisplay}
       ${checkoutRouteBadges}
-    </div>`;
+      ${lastVisit ? '<span class="visually-hidden">Letzte Aufnahme korrigieren</span>' : ''}
+    </${scoreTag}>`;
   }).join('');
   const currentTurn = currentParty && currentMember
     ? currentPlayerName(currentMember, parties)

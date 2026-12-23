@@ -464,6 +464,7 @@ test('opening a match starts its game view and submits a complete visit with the
   assert.match(elements.gameContent.innerHTML, /class="game-score-record">0 Sets - 0 Legs/);
   assert.match(elements.gameContent.innerHTML, /class="game-score-average">[\s\S]*<span>42\.50<\/span>/);
   assert.doesNotMatch(elements.gameContent.innerHTML, /99\.99|Statistik|Letzte Aufnahmen|Dart auswählen/);
+  assert.doesNotMatch(elements.gameContent.innerHTML, /data-action="correct-visit"/);
   assert.match(elements.gameContent.innerHTML, /class="game-current-turn"><strong>Ada<\/strong> ist an der Reihe/);
   assert.match(elements.gameContent.innerHTML, /class="game-score-name">Team Ada<\/strong>/);
   const [ada, teammate] = match.parties[0].members;
@@ -490,7 +491,7 @@ test('opening a match starts its game view and submits a complete visit with the
   context.renderGame();
   assert.match(elements.gameContent.innerHTML, /class="game-checkout-route"[^>]+aria-label="Checkout-Weg: T20, D20"[\s\S]*<span>T20<\/span><span>D20<\/span>/);
   assert.equal((elements.gameContent.innerHTML.match(/class="game-checkout-route"/g) || []).length, 2);
-  assert.match(elements.gameContent.innerHTML, /<div class="game-checkout-route" aria-hidden="true"><\/div>/);
+  assert.match(elements.gameContent.innerHTML, /<span class="game-checkout-route" aria-hidden="true"><\/span>/);
   const emptyDarts = elements.gameContent.innerHTML.match(/<div class="game-darts">([\s\S]*?)<\/div>/);
   assert.ok(emptyDarts);
   assert.equal(emptyDarts[1], '');
@@ -512,7 +513,7 @@ test('opening a match starts its game view and submits a complete visit with the
   for (let index = 1; index < 3; index += 1) {
     elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'number', value: '0' } }) } });
     if (index === 1) {
-      assert.match(elements.gameContent.innerHTML, /<div class="game-checkout-route" aria-hidden="true"><\/div>/);
+      assert.match(elements.gameContent.innerHTML, /<span class="game-checkout-route" aria-hidden="true"><\/span>/);
     }
   }
   await new Promise((resolve) => setImmediate(resolve));
@@ -524,7 +525,8 @@ test('opening a match starts its game view and submits a complete visit with the
     { kind: 'number', value: 0, multiplier: 1 },
   ]);
   assert.match(visitRequest.options.headers['X-Client-Session'], /^[0-9a-f-]{36}$/);
-  assert.match(elements.gameContent.innerHTML, /class="game-score-last-visit"[^>]+data-turn="1"/);
+  assert.match(elements.gameContent.innerHTML, /<button class="game-score is-current" type="button" data-action="correct-visit" data-turn="1">[\s\S]*?<strong class="game-score-name">Team Ada<\/strong>[\s\S]*?<span class="game-score-last-visit">[\s\S]*?<span class="visually-hidden">Letzte Aufnahme korrigieren<\/span>[\s\S]*?<\/button>/);
+  assert.match(elements.gameContent.innerHTML, /<div class="game-score">\s*<strong class="game-score-name">Bea<\/strong>/);
 
   elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'correct-visit', turn: '1' } }) } });
   assert.match(elements.gameContent.innerHTML, /<h2>Aufnahme korrigieren<\/h2>/);
@@ -538,6 +540,23 @@ test('opening a match starts its game view and submits a complete visit with the
   assert.equal(cancelButton[1].replace(/<[^>]*>/g, '').trim(), '');
   assert.equal(confirmButton[1].replace(/<[^>]*>/g, '').trim(), '');
   elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'cancel-correction' } }) } });
+
+  const opponentVisit = {
+    ...game.game.visits[0], turnNumber: 2, tournamentEntryId: 'entry-b',
+    darts: [{ kind: 'number', value: 17, multiplier: 1 }],
+  };
+  game.game.visits.push(opponentVisit);
+  game.game.lastVisits.push(opponentVisit);
+  context.renderGame();
+  assert.match(elements.gameContent.innerHTML, /<button class="game-score" type="button" data-action="correct-visit" data-turn="2">[\s\S]*?<strong class="game-score-name">Bea<\/strong>/);
+  elements.gameContent.handlers.click({ target: { closest: (selector) => {
+    assert.equal(selector, '[data-action]');
+    return { dataset: { action: 'correct-visit', turn: '2' } };
+  } } });
+  assert.match(elements.gameContent.innerHTML, /<h2>Aufnahme korrigieren<\/h2>[\s\S]*>S17<\/button>/);
+  elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action: 'cancel-correction' } }) } });
+  game.game.visits.pop();
+  game.game.lastVisits.pop();
 
   game = gamePayload('awaiting_confirmation', 2);
   game.game.winnerEntryId = 'entry-a';

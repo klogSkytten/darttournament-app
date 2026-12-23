@@ -99,14 +99,15 @@ input:not([type="checkbox"]), select { width: 100%; min-height: 40px; padding: 8
 .game-parties, .game-scoreboard { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .game-party, .game-score { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; text-align: center; }
 .game-party.is-current { border-color: var(--sec); background: rgb(212 175 55 / 14%); }
-.game-score { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px; background: white; }
+.game-score { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px; background: white; color: var(--ink); }
+button.game-score { width: 100%; cursor: pointer; }
 .game-score.is-current { border: 2px solid var(--sec); background: linear-gradient(rgb(212 175 55 / 28%), rgb(212 175 55 / 28%)), white; box-shadow: 0 0 0 2px rgb(212 175 55 / 18%); }
 .game-score-name { max-width: 100%; margin: 0; overflow-wrap: anywhere; font-size: 20px; }
 .game-score-record { margin: 0; color: var(--ink); font-size: 14px; }
 .game-score-average { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1; }
 .game-score-average svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .game-score-remaining { margin: 2px 0 0; color: var(--prime); font-size: 28px; line-height: 1; }
-.game-score-last-visit { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.game-score-last-visit { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; width: 100%; }
 .game-score-last-visit .game-dart { display: inline-flex; min-width: 0; min-height: 24px; align-items: center; justify-content: center; padding: 3px 8px; border-color: var(--prime); border-radius: 999px; background: transparent; font-size: 12px; line-height: 1; }
 .game-score-last-visit .game-dart.is-bust { border-color: transparent; background: #fee2e2; color: #b91c1c; }
 .game-checkout-route { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 4px; width: 100%; min-height: 24px; margin-top: 2px; }
