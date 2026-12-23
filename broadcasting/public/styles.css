@@ -32,10 +32,17 @@ h2 { color: var(--prime); font-size: 1.05em; margin-bottom: .6em; }
 .match-row { display: grid; grid-template-columns: 1fr 2fr .5fr 2fr 1fr; gap: .6em; align-items: center; text-align: center; padding: .55em .8em; }
 .match-row small { display: block; color: #64748b; font-size: .7em; }
 .match-row strong, .player strong, td:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
-.game .player { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .15em; padding: .5em 0; border-top: 1px solid #e2e8f0; }
-.player b { font-size: 1.5em; color: var(--prime); }
-.player span { font-size: .8em; color: #64748b; }
-.player em { font-style: normal; color: var(--prime); font-weight: 700; }
+.current-games { display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; }
+.current-games .game { flex: 1 0 max(9em, (100% - 3.2em) / 5); max-width: min(16em, 100%); }
+.game .game-heading { margin-bottom: .8em; color: #64748b; font-size: .7em; font-weight: 600; }
+.game .player { display: grid; grid-template-columns: minmax(0, 1fr) 2em 2.6em; align-items: end; column-gap: .5em; row-gap: .15em; padding: .6em 0; border-top: 1px solid #e2e8f0; }
+.game .player.has-sets { grid-template-columns: minmax(0, 1fr) 1.35em 1.35em 1.8em; column-gap: .15em; }
+.player-name, .player-score, .player-legs, .player-remaining { align-self: center; }
+.player-score, .player-legs, .player-remaining { text-align: center; line-height: 1.1; }
+.player-score { color: var(--prime); font-size: 1.5em; }
+.player-legs, .player-remaining { color: #475569; font-size: 1em; }
+.player-average, .player-score-label, .player-legs-label, .player-remaining-label { color: #64748b; font-size: .7em; }
+.player-score-label, .player-legs-label, .player-remaining-label { text-align: center; }
 .group-tables table { width: 100%; border-collapse: collapse; font-size: .8em; table-layout: fixed; }
 .group-tables th, .group-tables td { padding: .45em .2em; text-align: center; }
 .group-tables th:nth-child(2), .group-tables td:nth-child(2) { width: 45%; text-align: left; }

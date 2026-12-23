@@ -328,14 +328,23 @@ function renderSlide(slide, current) {
     const batch = chunks(running, 10)[index] || [];
     return `${header('Aktuelle Spiele', current)}<div class="content">${batch.length
       ? `<div class="grid current-games">${batch.map((match) => `<article class="card game">
-          <h2>Board ${match.boardNumber || '–'} · Spiel ${match.matchNumber}</h2>
+          <h2 class="game-heading">Board ${match.boardNumber || '–'} · Spiel ${match.matchNumber}</h2>
           ${match.participants.map((participant) => {
             const id = participant.tournamentEntryId;
             const stats = statsFor(byId.get(id) || {}, match);
-            const score = match.rules?.setsToWin > 1 ? participant.setsWon : participant.legsWon;
+            const showSets = match.rules?.setsToWin > 1;
+            const score = showSets ? participant.setsWon : participant.legsWon;
             const remaining = match.snapshot?.remainingScores?.[id];
-            return `<div class="player"><strong>${escapeHtml(entryName(byId.get(id)))}</strong><b>${score}</b>
-              <span>Rest <em>${escapeHtml(remaining ?? '–')}</em></span><span>Ø ${average(stats.points, stats.darts)}</span></div>`;
+            return `<div class="player${showSets ? ' has-sets' : ''}">
+              <strong class="player-name">${escapeHtml(entryName(byId.get(id)))}</strong>
+              <b class="player-score">${escapeHtml(score ?? '–')}</b>
+              ${showSets ? `<b class="player-legs">${escapeHtml(participant.legsWon ?? '–')}</b>` : ''}
+              <b class="player-remaining">${escapeHtml(remaining ?? '–')}</b>
+              <span class="player-average">Ø ${average(stats.points, stats.darts)}</span>
+              <span class="player-score-label">${showSets ? 'Sets' : 'Legs'}</span>
+              ${showSets ? '<span class="player-legs-label">Legs</span>' : ''}
+              <span class="player-remaining-label">Rest</span>
+            </div>`;
           }).join('')}</article>`).join('')}</div>` : '<p class="empty">Aktuell läuft kein Spiel.</p>'}</div>`;
   }
   if (slide.kind === 'groups') {

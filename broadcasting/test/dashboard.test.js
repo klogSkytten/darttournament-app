@@ -88,13 +88,36 @@ test('active games use live score, remaining points and combined team average', 
   context.input.entries[0].members.push({ person_id: 'a2' });
   context.input.matches.matches = [{
     phaseType: 'group', status: 'in_progress', matchNumber: 1, boardNumber: 1,
-    rules: { setsToWin: 1 }, participants: [{ tournamentEntryId: 'a', legsWon: 1 }],
+    rules: { setsToWin: 1 }, participants: [
+      { tournamentEntryId: 'a', legsWon: 1, setsWon: 0 },
+      { tournamentEntryId: 'b', legsWon: 0, setsWon: 2 },
+    ],
     snapshot: { remainingScores: { a: 42 }, playerStats: { a: { points: 90, darts: 3 }, a2: { points: 30, darts: 3 } } }
   }];
   const html = vm.runInContext("renderSlide({kind: 'current'}, input)", context);
-  assert.match(html, /Rest <em>42<\/em>/);
-  assert.match(html, /Ø 60\.00/);
-  assert.match(html, /<b>1<\/b>/);
+  assert.match(html, /class="game-heading">Board 1 · Spiel 1/);
+  assert.match(html, /class="player-name">a<\/strong>[\s\S]*?class="player-score">1<\/b>[\s\S]*?class="player-remaining">42<\/b>[\s\S]*?class="player-average">Ø 60\.00<\/span>[\s\S]*?class="player-score-label">Legs<\/span>[\s\S]*?class="player-remaining-label">Rest<\/span>/);
+  assert.match(html, /class="player-name">b<\/strong>[\s\S]*?class="player-remaining">–<\/b>[\s\S]*?class="player-average">Ø –<\/span>/);
+  assert.doesNotMatch(html, /class="player-legs(?:-label)?"/);
+
+  context.input.matches.matches[0].rules.setsToWin = 2;
+  const setsHtml = vm.runInContext("renderSlide({kind: 'current'}, input)", context);
+  assert.match(setsHtml, /class="player has-sets">[\s\S]*?class="player-name">a<\/strong>[\s\S]*?class="player-score">0<\/b>[\s\S]*?class="player-legs">1<\/b>[\s\S]*?class="player-remaining">42<\/b>[\s\S]*?class="player-score-label">Sets<\/span>[\s\S]*?class="player-legs-label">Legs<\/span>/);
+  assert.match(setsHtml, /class="player-name">b<\/strong>[\s\S]*?class="player-score">2<\/b>[\s\S]*?class="player-legs">0<\/b>/);
+});
+
+test('active games remain paginated without dropping games', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.matches.matches = Array.from({ length: 11 }, (_, index) => ({
+    status: 'in_progress', matchNumber: index + 1, boardNumber: index + 1, participants: [],
+  }));
+  assert.equal(vm.runInContext("slidePages(input).filter(slide => slide.kind === 'current').length", context), 2);
+  const first = vm.runInContext("renderSlide({kind: 'current', index: 0}, input)", context);
+  const second = vm.runInContext("renderSlide({kind: 'current', index: 1}, input)", context);
+  assert.equal((first.match(/class="card game"/g) || []).length, 10);
+  assert.match(second, /Board 11 · Spiel 11/);
+  assert.equal((second.match(/class="card game"/g) || []).length, 1);
 });
 
 test('slide selection changes at the next cycle, not during the current one', () => {
