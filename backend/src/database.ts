@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { config } from './config.js';
 import { CHECKOUT_ROUTE_SEED } from './checkout-routes.js';
 import { DEFAULT_GENERAL_SETTINGS } from './settings.js';
@@ -7,6 +7,19 @@ export const database = new Pool({
   connectionString: config.databaseUrl,
   connectionTimeoutMillis: 5_000,
 });
+
+async function seedCheckoutRoutes(client: PoolClient): Promise<void> {
+  await client.query(
+    `INSERT INTO checkout_routes (score, darts_required, route)
+     SELECT (item->>'score')::SMALLINT,
+            (item->>'dartsRequired')::SMALLINT,
+            item->'route'
+     FROM jsonb_array_elements($1::jsonb) AS items(item)
+     ON CONFLICT (score, darts_required)
+     DO UPDATE SET route = EXCLUDED.route`,
+    [JSON.stringify(CHECKOUT_ROUTE_SEED)],
+  );
+}
 
 export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
   const client = await pool.connect();
@@ -606,16 +619,7 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
       ) AS members
       ON CONFLICT (tournament_id, person_id) DO NOTHING;
     `);
-    await client.query(
-      `INSERT INTO checkout_routes (score, darts_required, route)
-       SELECT (item->>'score')::SMALLINT,
-              (item->>'dartsRequired')::SMALLINT,
-              item->'route'
-       FROM jsonb_array_elements($1::jsonb) AS items(item)
-       ON CONFLICT (score, darts_required)
-       DO UPDATE SET route = EXCLUDED.route`,
-      [JSON.stringify(CHECKOUT_ROUTE_SEED)],
-    );
+    await seedCheckoutRoutes(client);
     await client.query(
       'INSERT INTO general_settings (id, settings) VALUES (1, $1::jsonb) ON CONFLICT (id) DO NOTHING',
       [JSON.stringify(DEFAULT_GENERAL_SETTINGS)],
@@ -787,13 +791,24 @@ export async function cleanupLocalData(pool: Pool = database): Promise<{
   }
 }
 
-export async function resetDatabase(pool: Pool = database): Promise<void> {
+export async function resetDatabase(
+  pool: Pool = database,
+  { restoreDefaults = false }: { restoreDefaults?: boolean } = {},
+): Promise<void> {
   const client = await pool.connect();
 
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(827364827364)');
     await client.query('TRUNCATE TABLE tournaments, persons, teams RESTART IDENTITY CASCADE');
+    if (restoreDefaults) {
+      await client.query('TRUNCATE TABLE general_settings, checkout_routes');
+      await client.query(
+        'INSERT INTO general_settings (id, settings) VALUES (1, $1::jsonb)',
+        [JSON.stringify(DEFAULT_GENERAL_SETTINGS)],
+      );
+      await seedCheckoutRoutes(client);
+    }
     await client.query('COMMIT');
   } catch (error) {
     try {

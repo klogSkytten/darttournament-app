@@ -57,7 +57,6 @@ const state = {
   currentTournamentStatus: 'draft',
   participationFeeEnabled: true,
   generalSettings: DEFAULT_GENERAL_SETTINGS,
-  databaseResetEnabled: false,
   drawGroups: null,
   drawBracketEntries: null,
   drawBracketSlots: null,
@@ -466,11 +465,10 @@ function renderGeneralSettingsContent(selectedPersonId = '') {
 
       <article class="surface settings-category">
         <h2>Lokale Datenbank</h2>
-        <p class="settings-help">Löscht vergangene, noch nicht begonnene Turniere sowie nicht angemeldete Spieler und Teams ohne gespielte Partien. Diese Aktion kann nicht rückgängig gemacht werden.</p>
-        <button class="button button-danger" id="cleanupLocalDatabaseButton" type="button">Datenbank bereinigen</button>
-        <div class="database-reset-panel" id="databaseResetControls"${state.databaseResetEnabled ? '' : ' hidden'}>
-          <p class="settings-help">Leert alle Turniere, Personen, Teams und zugehörigen Daten. Nur für Entwicklungs- und Testzwecke.</p>
-          <button class="button button-danger" id="resetDatabaseButton" type="button">Datenbank vollständig zurücksetzen</button>
+        <p class="settings-help">Löscht vergangene, noch nicht begonnene Turniere sowie nicht angemeldete Spieler und Teams ohne gespielte Partien, oder die komplette Datenbank. Diese Aktionen können nicht rückgängig gemacht werden.</p>
+        <div class="database-actions">
+          <button class="button button-danger" id="cleanupLocalDatabaseButton" type="button">Datenbank bereinigen</button>
+          <button class="button button-danger" id="resetLocalDatabaseButton" type="button">Datenbank zurücksetzen</button>
         </div>
       </article>
     </div>
@@ -491,6 +489,8 @@ function settingsNumberInput(name, label, value, min = 0, max = null) {
     </div>
   `;
 }
+
+const cleanupConfirmationMessage = 'Die Bereinigung löscht Daten unwiderruflich. Möchtest du die lokale Datenbank wirklich bereinigen?';
 
 function bindGeneralSettingsForms(root) {
   const personForm = root.querySelector('#personSettingsForm');
@@ -648,7 +648,7 @@ function bindGeneralSettingsForms(root) {
   });
 
   root.querySelector('#cleanupLocalDatabaseButton').addEventListener('click', async (event) => {
-    if (!window.confirm('Die Bereinigung löscht Daten unwiderruflich. Möchtest du die lokale Datenbank wirklich bereinigen?')) {
+    if (!window.confirm(cleanupConfirmationMessage)) {
       return;
     }
     const button = event.currentTarget;
@@ -661,6 +661,24 @@ function bindGeneralSettingsForms(root) {
       await loadData();
       const { deletedTournaments, deletedTeams, deletedPersons } = result.data;
       showNotice(`Bereinigung abgeschlossen: ${deletedTournaments} Turniere, ${deletedTeams} Teams und ${deletedPersons} Spieler gelöscht.`, 'success');
+    } catch (error) {
+      showNotice(error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  root.querySelector('#resetLocalDatabaseButton').addEventListener('click', async (event) => {
+    if (!window.confirm(cleanupConfirmationMessage)
+      || !window.confirm('Sicher? Du setzt damit die komplette Datenbank zurück.')) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await apiRequest('/api/database/reset', {
+        method: 'POST',
+        body: JSON.stringify({ confirmed: true, resetConfirmed: true })
+      });
+      window.location.reload();
     } catch (error) {
       showNotice(error.message, 'error');
     } finally {
@@ -3705,20 +3723,6 @@ async function refreshParticipants() {
   }
 }
 
-async function loadTestTools() {
-  try {
-    const result = await apiRequest('/api/test-tools');
-    state.databaseResetEnabled = result.databaseResetEnabled === true;
-    const controls = document.getElementById('databaseResetControls');
-    if (controls) controls.hidden = !state.databaseResetEnabled;
-  } catch (error) {
-    console.error('Could not load test tools:', error);
-    state.databaseResetEnabled = false;
-    const controls = document.getElementById('databaseResetControls');
-    if (controls) controls.hidden = true;
-  }
-}
-
 async function activateClientTournament(id) {
   const result = await apiRequest(`/api/tournaments/${encodeURIComponent(id)}/client-activation`, {
     method: 'PUT'
@@ -3838,38 +3842,6 @@ document.querySelector('[data-step-next]').addEventListener('click', () => {
 
 document.getElementById('refreshButton').addEventListener('click', loadData);
 
-document.addEventListener('click', async (event) => {
-  const resetDatabaseButton = event.target.closest('#resetDatabaseButton');
-  if (!resetDatabaseButton) return;
-
-  if (!window.confirm('Alle Turniere, Personen, Teams und zugehörigen Daten werden endgültig gelöscht. Möchtest du die Testdatenbank wirklich leeren?')) {
-    return;
-  }
-
-  try {
-    await apiRequest('/api/test/reset-database', { method: 'POST' });
-    state.currentTournamentId = null;
-    state.currentTournamentName = 'Neues Turnier';
-    state.currentTournamentDate = null;
-    state.currentTournamentStatus = 'draft';
-    state.participationFeeEnabled = true;
-    state.tournamentMatches = [];
-    state.plannedMatches = [];
-    state.activeTournamentPhase = null;
-    state.entries = [];
-    state.persons = [];
-    state.teams = [];
-    resetTournamentRuleConfiguration();
-    resetPhaseDefaults(0);
-    resetDraw();
-    setActiveView(1);
-    await loadData();
-    showNotice('Die Testdatenbank wurde geleert.', 'success');
-  } catch (error) {
-    showNotice(error.message, 'error');
-  }
-});
-
 document.getElementById('broadcastStatus').addEventListener('click', () => {
   if (document.getElementById('broadcastStatus').disabled) return;
   const displayWindow = window.open('/display', '_blank');
@@ -3883,7 +3855,6 @@ renderStep();
 renderTournaments();
 loadData();
 loadGeneralSettings();
-loadTestTools();
 window.setInterval(refreshHeaderStatuses, 15000);
 window.setInterval(refreshClientStatus, 5000);
 window.setInterval(refreshClientConnections, 5000);

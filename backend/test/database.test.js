@@ -331,6 +331,29 @@ test('database bootstrap is repeatable and enforces core relationships', {
     assert.equal(remainingTournaments.rows[0].count, 0);
     assert.equal(remainingPersons.rows[0].count, 0);
 
+    await testPool.query(`INSERT INTO tournaments (name) VALUES ('Reset test')`);
+    await testPool.query(`INSERT INTO persons (first_name, last_name, gender) VALUES ('Reset', 'Player', 'm')`);
+    await testPool.query("UPDATE checkout_routes SET route = '[\"S20\",\"T20\",\"BULL\"]'::jsonb WHERE score = 170 AND darts_required = 3");
+    const migrationsBeforeReset = await testPool.query('SELECT count(*)::integer AS count FROM schema_migrations');
+    await testPool.query(`
+      CREATE FUNCTION reject_reset_settings() RETURNS trigger AS $$
+      BEGIN RAISE EXCEPTION 'Reset test failure'; END;
+      $$ LANGUAGE plpgsql;
+      CREATE TRIGGER reject_reset_settings BEFORE INSERT ON general_settings
+      FOR EACH ROW EXECUTE FUNCTION reject_reset_settings();
+    `);
+    await assert.rejects(resetDatabase(testPool, { restoreDefaults: true }), /Reset test failure/);
+    assert.equal((await testPool.query('SELECT count(*)::integer AS count FROM tournaments')).rows[0].count, 1);
+    assert.equal((await testPool.query('SELECT count(*)::integer AS count FROM persons')).rows[0].count, 1);
+    assert.deepEqual((await testPool.query('SELECT settings FROM general_settings WHERE id = 1')).rows[0].settings, { custom: true });
+    await testPool.query('DROP TRIGGER reject_reset_settings ON general_settings');
+    await resetDatabase(testPool, { restoreDefaults: true });
+    assert.equal((await testPool.query('SELECT count(*)::integer AS count FROM tournaments')).rows[0].count, 0);
+    assert.equal((await testPool.query('SELECT count(*)::integer AS count FROM persons')).rows[0].count, 0);
+    assert.deepEqual((await testPool.query('SELECT settings FROM general_settings WHERE id = 1')).rows[0].settings, DEFAULT_GENERAL_SETTINGS);
+    assert.deepEqual((await testPool.query('SELECT route FROM checkout_routes WHERE score = 170 AND darts_required = 3')).rows[0].route, ['T20', 'T20', 'BULL']);
+    assert.equal((await testPool.query('SELECT count(*)::integer AS count FROM schema_migrations')).rows[0].count, migrationsBeforeReset.rows[0].count);
+
     await adminPool.query(`CREATE SCHEMA "${upgradeSchemaName}"`);
     upgradePool = new Pool({
       connectionString: testDatabaseUrl,

@@ -19,7 +19,7 @@ async function createApp() {
     'tournamentGamesPerPlayer', 'tournamentGroupGames', 'tournamentLuckyGames', 'tournamentFinalGames',
     'tournamentGroupDuration', 'tournamentLuckyDuration', 'tournamentFinalDuration',
     'workflowStatusBadge', 'workflowStatusLabel', 'workflowTournamentName',
-    'refreshButton', 'resetDatabaseButton', 'databaseResetControls',
+    'refreshButton',
     'backendHealthStatus', 'databaseHealthStatus', 'broadcastStatus', 'clientsStatus'
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, element()]));
@@ -664,7 +664,6 @@ test('rules step uses saved settings for phase and round presets', async () => {
 
 test('general settings view contains player, rule, timing, cleanup, and backup categories', async () => {
   const { context } = await createApp();
-  vm.runInContext('state.databaseResetEnabled = true', context);
   const defaultRules = JSON.parse(vm.runInContext('JSON.stringify(DEFAULT_GENERAL_SETTINGS.rules)', context));
   const markup = vm.runInContext('renderGeneralSettingsContent()', context);
   assert.equal(defaultRules.luckyLosers.legsToWin, 3);
@@ -693,9 +692,8 @@ test('general settings view contains player, rule, timing, cleanup, and backup c
   assert.ok(markup.includes('class="surface settings-category settings-user-category"'));
   assert.ok(markup.includes('id="settingsPersonAvatar"'));
   assert.ok(markup.includes('id="settingsAvatarChangeButton" type="button" disabled'));
-  assert.ok(markup.includes('<div class="database-reset-panel" id="databaseResetControls">'));
-  const resetPanelMarkup = markup.slice(markup.indexOf('id="databaseResetControls"'));
-  assert.ok(resetPanelMarkup.indexOf('<p class="settings-help">') < resetPanelMarkup.indexOf('<button class="button button-danger" id="resetDatabaseButton"'));
+  assert.ok(markup.includes('Löscht vergangene, noch nicht begonnene Turniere sowie nicht angemeldete Spieler und Teams ohne gespielte Partien, oder die komplette Datenbank. Diese Aktionen können nicht rückgängig gemacht werden.'));
+  assert.match(markup, /id="cleanupLocalDatabaseButton"[^>]*>Datenbank bereinigen<\/button>\s*<button class="button button-danger" id="resetLocalDatabaseButton"[^>]*>Datenbank zurücksetzen<\/button>/);
   assert.ok(markup.indexOf('<h3>Gruppenphase</h3>') < markup.indexOf('<h3>Gruppenwertung</h3>'));
   assert.ok(markup.indexOf('<h3>Gruppenwertung</h3>') < markup.indexOf('<h3>Lucky Losers</h3>'));
   assert.ok(markup.indexOf('<h3>Lucky Losers</h3>') < markup.indexOf('<h3>Endrunde</h3>'));
@@ -708,6 +706,55 @@ test('general settings view contains player, rule, timing, cleanup, and backup c
   assert.match(markup, /data-setting="clientTimeouts.offlineMinutes"[^>]*value="5"/);
   assert.match(markup, /data-setting="clientTimeouts.reservationMinutes"[^>]*value="15"/);
   assert.match(markup, /data-setting="broadcasting.slideDurationSeconds"[^>]*value="10"/);
+});
+
+test('database reset requires both confirmations before posting and reloading', async () => {
+  const { context, requests, elements } = await createApp();
+  const controls = {};
+  context.testRoot = {
+    querySelector(selector) {
+      if (!controls[selector]) controls[selector] = {
+        handlers: {},
+        addEventListener(event, callback) { this.handlers[event] = callback; },
+        querySelector() { return null; }
+      };
+      return controls[selector];
+    }
+  };
+  vm.runInContext('bindGeneralSettingsForms(testRoot)', context);
+  const messages = [];
+  let answers = [];
+  let reloads = 0;
+  context.window.confirm = (message) => { messages.push(message); return answers.shift(); };
+  context.window.location = { reload() { reloads += 1; } };
+  const button = controls['#resetLocalDatabaseButton'];
+  const click = () => button.handlers.click({ currentTarget: button });
+  const resetRequests = () => requests.filter((request) => request.url === '/api/database/reset');
+
+  answers = [false];
+  await click();
+  assert.deepEqual(messages, [vm.runInContext('cleanupConfirmationMessage', context)]);
+  assert.equal(resetRequests().length, 0);
+  messages.length = 0;
+  answers = [true, false];
+  await click();
+  assert.deepEqual(messages, [
+    vm.runInContext('cleanupConfirmationMessage', context),
+    'Sicher? Du setzt damit die komplette Datenbank zurück.',
+  ]);
+  assert.equal(resetRequests().length, 0);
+  assert.equal(reloads, 0);
+  answers = [true, true];
+  await click();
+  assert.equal(resetRequests().length, 1);
+  assert.deepEqual(JSON.parse(resetRequests()[0].options.body), { confirmed: true, resetConfirmed: true });
+  assert.equal(reloads, 1);
+  context.fetch = async () => ({ ok: false, json: async () => ({ message: 'Reset fehlgeschlagen' }) });
+  answers = [true, true];
+  await click();
+  assert.equal(reloads, 1);
+  assert.equal(button.disabled, false);
+  assert.equal(elements.notice.textContent, 'Reset fehlgeschlagen');
 });
 
 test('new settings forms save their values without resetting other settings', async () => {

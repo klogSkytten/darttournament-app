@@ -337,6 +337,23 @@ app.post('/api/database/cleanup', async (req, res) => {
   }
 });
 
+app.post('/api/database/reset', async (req, res) => {
+  if (req.body?.confirmed !== true || req.body?.resetConfirmed !== true) {
+    return res.status(400).json({
+      ok: false,
+      message: 'Both confirmations are required before resetting the database',
+    });
+  }
+
+  try {
+    await resetDatabase(database, { restoreDefaults: true });
+    return res.status(200).json({ ok: true, message: 'Local database reset' });
+  } catch (error) {
+    console.error('Failed to reset local database:', error);
+    return res.status(500).json({ ok: false, message: 'Could not reset local database' });
+  }
+});
+
 app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
