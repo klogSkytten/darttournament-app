@@ -384,6 +384,116 @@ test('next matches include resolved future pairings without assigning a board pr
   assert.match(html, /#5<small>Lucky Losers<\/small>[\s\S]*<strong>c<\/strong>[\s\S]*<strong>d<\/strong>[\s\S]*Board –/);
 });
 
+test('final and lucky loser brackets use resolved qualification seeds and match results', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.tournament.draw.brackets = {
+    endRound: [
+      { type: 'group', groupIndex: 0, place: 1 }, { type: 'group', groupIndex: 1, place: 1 },
+      { type: 'additional', index: 1 }, null,
+    ],
+    luckyLosers: [{ type: 'lucky', index: 1 }, { type: 'lucky', index: 2 }],
+  };
+  context.input.matches.phases = [
+    { phase_type: 'group', status: 'completed', settings: { resolvedSeeds: {
+      'group:0:1': 'a', 'group:1:1': 'c', 'additional:1': 'b', 'lucky:1': 'e', 'lucky:2': 'f',
+    } } },
+    { phase_type: 'knockout', name: 'Qualifikation', status: 'completed', settings: { qualificationTieBreak: {} } },
+  ];
+  context.input.matches.matches = [
+    { phaseType: 'knockout', phaseName: 'Qualifikation', status: 'completed', winnerEntryId: 'c',
+      participants: [{ tournamentEntryId: 'a', legsWon: 0 }, { tournamentEntryId: 'c', legsWon: 9 }] },
+    { phaseType: 'knockout', phaseName: 'Endrunde', status: 'completed', winnerEntryId: 'a',
+      participants: [{ tournamentEntryId: 'a', legsWon: 2 }, { tournamentEntryId: 'c', legsWon: 1 }] },
+    { phaseType: 'knockout', phaseName: 'Endrunde', status: 'in_progress',
+      participants: [{ tournamentEntryId: 'a', legsWon: 1 }, { tournamentEntryId: 'b', legsWon: 0 }] },
+    { phaseType: 'lucky_losers', phaseName: 'Lucky Losers', status: 'scheduled',
+      participants: [{ tournamentEntryId: 'e' }, { tournamentEntryId: 'f' }] },
+  ];
+  const matches = context.input.matches.matches;
+  context.input.matches.matches = [];
+  assert.match(vm.runInContext("renderSlide({kind:'final'}, input)", context),
+    /<span>a<\/span><b><\/b>[\s\S]*<span>c<\/span><b><\/b>/);
+  assert.match(vm.runInContext("renderSlide({kind:'lucky'}, input)", context),
+    /<span>e<\/span><b><\/b>[\s\S]*<span>f<\/span><b><\/b>/);
+  context.input.matches.matches = matches;
+  const final = vm.runInContext("renderSlide({kind:'final'}, input)", context);
+  assert.match(final, /<span>a<\/span><b>2<\/b>[\s\S]*<span>c<\/span><b>1<\/b>/);
+  assert.match(final, /<span>b<\/span><b><\/b>[\s\S]*<span>Freilos<\/span>/);
+  assert.match(final, /<span>a<\/span><b>1<\/b>[\s\S]*<span>b<\/span><b>0<\/b>/);
+  assert.doesNotMatch(final, /Gruppe|Zusatz-Qualifikant|<b>9<\/b>/);
+  const lucky = vm.runInContext("renderSlide({kind:'lucky'}, input)", context);
+  assert.match(lucky, /<span>e<\/span><b><\/b>[\s\S]*<span>f<\/span><b><\/b>/);
+  assert.doesNotMatch(lucky, /Lucky 1|Lucky 2/);
+
+  context.input.matches.matches[3].status = 'completed';
+  context.input.matches.matches[3].winnerEntryId = 'e';
+  context.input.matches.matches[3].participants[0].legsWon = 2;
+  context.input.matches.matches[3].participants[1].legsWon = 0;
+  assert.match(vm.runInContext("renderSlide({kind:'lucky'}, input)", context),
+    /<span>e<\/span><b>2<\/b>[\s\S]*<span>f<\/span><b>0<\/b>/);
+});
+
+test('brackets leave qualification seeds unresolved until the backend confirms them', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.tournament.draw.brackets.endRound = [
+    { type: 'group', groupIndex: 0, place: 1 }, { type: 'additional', index: 1 },
+  ];
+  const group = context.input.matches.phases[0];
+  group.status = 'in_progress';
+  group.settings.resolvedSeeds = { 'group:0:1': 'a' };
+  let html = vm.runInContext("renderSlide({kind:'final'}, input)", context);
+  assert.match(html, /1\. Gruppe A/);
+  group.status = 'completed';
+  context.input.matches.phases.push({
+    name: 'Qualifikation', status: 'in_progress', settings: { qualificationTieBreak: {} },
+  });
+  html = vm.runInContext("renderSlide({kind:'final'}, input)", context);
+  assert.match(html, /1\. Gruppe A/);
+  context.input.matches.phases[1].status = 'completed';
+  html = vm.runInContext("renderSlide({kind:'final'}, input)", context);
+  assert.match(html, /<span>a<\/span>/);
+  assert.match(html, /Zusatz-Qualifikant 1/);
+});
+
+test('final and lucky loser brackets leave undecided winners blank until their match is completed', () => {
+  const context = dashboard();
+  context.input = fixture();
+  const group = context.input.matches.phases[0];
+  group.status = 'completed';
+  group.settings.resolvedSeeds = {
+    'group:0:1': 'a', 'group:1:1': 'b', 'group:2:1': 'c', 'additional:1': 'd',
+    'lucky:1': 'a', 'lucky:2': 'b', 'lucky:3': 'c', 'lucky:4': 'd',
+  };
+  context.input.tournament.draw.brackets = {
+    endRound: [
+      { type: 'group', groupIndex: 0, place: 1 }, { type: 'group', groupIndex: 1, place: 1 },
+      { type: 'group', groupIndex: 2, place: 1 }, { type: 'additional', index: 1 },
+    ],
+    luckyLosers: Array.from({ length: 4 }, (_, index) => ({ type: 'lucky', index: index + 1 })),
+  };
+  for (const [kind, phaseType] of [['final', 'knockout'], ['lucky', 'lucky_losers']]) {
+    context.kind = kind;
+    context.input.matches.matches = [
+      { phaseType, status: 'scheduled', participants: [{ tournamentEntryId: 'a' }, { tournamentEntryId: 'b' }] },
+      { phaseType, status: 'in_progress', participants: [
+        { tournamentEntryId: 'c', legsWon: 1 }, { tournamentEntryId: 'd', legsWon: 0 },
+      ] },
+    ];
+    let html = vm.runInContext('renderSlide({kind}, input)', context);
+    assert.doesNotMatch(html, /Gewinner offen/);
+    assert.equal((html.match(/<span><\/span><b><\/b>/g) || []).length, 2);
+    context.input.matches.matches[0].status = 'completed';
+    context.input.matches.matches[0].winnerEntryId = 'a';
+    context.input.matches.matches[0].participants[0].legsWon = 2;
+    context.input.matches.matches[0].participants[1].legsWon = 0;
+    html = vm.runInContext('renderSlide({kind}, input)', context);
+    assert.equal((html.match(/<span><\/span><b><\/b>/g) || []).length, 1);
+    assert.match(html, /<span>a<\/span><b><\/b>[\s\S]*<span><\/span><b><\/b>/);
+  }
+});
+
 test('next matches show only complete rows and recalculate on resize', () => {
   let bottom = 239;
   const list = {

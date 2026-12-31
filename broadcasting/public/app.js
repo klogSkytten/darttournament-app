@@ -297,9 +297,22 @@ function seedName(seed, entries) {
   return `Lucky ${seed.index}`;
 }
 
-function bracket(slots, current, index, perPage = 16) {
+function bracket(slots, current, index, perPage = 16, phaseType = null) {
   const entries = new Map(current.entries.map((entry) => [entry.id, entry]));
-  let seeds = slots.map((seed) => ({ id: typeof seed === 'string' ? seed : null, label: seedName(seed, entries), bye: seed === null }));
+  const group = current.matches.phases.find((phase) => phase.phase_type === 'group');
+  const tieBreakActive = current.matches.phases.some((phase) =>
+    phase.status === 'in_progress' && phase.settings?.qualificationTieBreak);
+  const resolvedSeeds = phaseType && group?.status === 'completed' && !tieBreakActive
+    ? group.settings?.resolvedSeeds : null;
+  const tieBreakPhases = new Set(current.matches.phases
+    .filter((phase) => phase.settings?.qualificationTieBreak).map((phase) => phase.name));
+  let seeds = slots.map((seed) => {
+    const key = seed?.type === 'group' ? `group:${seed.groupIndex}:${seed.place}`
+      : seed?.type === 'additional' || seed?.type === 'lucky' ? `${seed.type}:${seed.index}` : null;
+    const resolvedId = key && resolvedSeeds?.[key];
+    const id = typeof seed === 'string' ? seed : entries.has(resolvedId) ? resolvedId : null;
+    return { id, label: id ? entryName(entries.get(id)) : seedName(seed, entries), bye: seed === null };
+  });
   const pages = [];
   do {
     const parents = [];
@@ -310,12 +323,14 @@ function bracket(slots, current, index, perPage = 16) {
         const next = [];
         columns.push(`<div class="bracket-round">${chunks(round, 2).map((pair) => {
           const match = current.matches.matches.find((candidate) => candidate.phaseType !== 'group'
+            && (!phaseType || candidate.phaseType === phaseType)
+            && !tieBreakPhases.has(candidate.phaseName)
             && pair.length === 2 && pair.every((seed) => seed.id
               && candidate.participants.some((participant) => participant.tournamentEntryId === seed.id)));
           const winner = match?.winnerEntryId ? pair.find((seed) => seed.id === match.winnerEntryId) : null;
           const byeWinner = pair.length === 2 && pair.some((seed) => seed.bye)
             ? pair.find((seed) => !seed.bye) : null;
-          next.push(winner || byeWinner || { id: null, label: 'Gewinner offen' });
+          next.push(winner || byeWinner || { id: null, label: phaseType ? '' : 'Gewinner offen' });
           return `<div class="bracket-match">${pair.map((seed) => {
             const participant = match?.participants.find((item) => item.tournamentEntryId === seed.id);
             const score = participant && (match.status === 'completed' || match.status === 'in_progress')
@@ -452,7 +467,7 @@ function renderSlide(slide, current) {
   const phaseType = slide.kind === 'lucky' ? 'lucky_losers' : 'knockout';
   const available = matches.matches.some((match) => match.phaseType === phaseType);
   return `${header(slide.kind === 'lucky' ? 'Ergebnisse Lucky Losers' : 'Ergebnisse Endrunde', current)}
-    <div class="content">${bracket(slots || [], current, index)}</div>
+    <div class="content">${bracket(slots || [], current, index, 16, phaseType)}</div>
     ${available ? '' : '<p class="empty">Ergebnisse sind noch nicht verfügbar.</p>'}`;
 }
 
