@@ -605,6 +605,215 @@ test('opening a match starts its game view and submits a complete visit with the
   assert.equal(elements.tournamentCard.hidden, false);
 });
 
+async function correctionFixture() {
+  const elements = makeElements();
+  const match = {
+    id: 'match-1',
+    rules: { setsToWin: 1, legsToWin: 3, startingScore: 501, startRule: 'single_in', checkoutRule: 'double_out', bullOutRule: 'pdc' },
+    parties: [
+      { id: 'a', name: 'Team Ada', members: [
+        { id: 'ada', name: 'Ada A', firstName: 'Ada', lastName: 'A' },
+        { id: 'alex', name: 'Alex A', firstName: 'Alex', lastName: 'A' },
+      ] },
+      { id: 'b', name: 'Bea', members: [{ id: 'bea', name: 'Bea B', firstName: 'Bea', lastName: 'B' }] },
+    ],
+  };
+  const visit = {
+    turnNumber: 1, tournamentEntryId: 'b', startScore: 100, openedAtStart: true,
+    darts: Array.from({ length: 3 }, () => ({ kind: 'number', value: 0, multiplier: 1 })),
+  };
+  let game = {
+    status: 'playing', revision: 1, setup: {}, winnerEntryId: null,
+    snapshot: {
+      currentSet: 1, currentLeg: 1, currentEntryId: 'a', currentPlayerId: 'ada',
+      remainingScores: { a: 100, b: 100 }, openedEntries: { a: true, b: true },
+      setsWon: { a: 0, b: 0 }, legsWon: { a: 0, b: 0 },
+    },
+    visits: [visit], lastVisits: [visit], statistics: [], checkoutRoutes: [],
+  };
+  let correctionResponse = null;
+  let failCorrection = false;
+  let failRefresh = false;
+  const requests = [];
+  const context = vm.createContext({
+    document: { getElementById: (id) => elements[id] },
+    window: { setTimeout() {}, setInterval() {} },
+    Date: { now: () => 1 },
+    fetch: async (url, options = {}) => {
+      if (url === '/api/client/tournament') return { ok: true, json: async () => ({ ok: true, data: null }) };
+      if (url === '/api/health') return { ok: true, json: async () => ({ status: 'ok', service: 'backend' }) };
+      if (url === '/api/ready') return { ok: true, json: async () => ({ ok: true, checks: { database: 'ok' } }) };
+      requests.push({ url, options });
+      if (url.endsWith('/game')) {
+        if (failRefresh) return { ok: false, json: async () => ({ detail: 'Aktualisierung fehlgeschlagen' }) };
+        return { ok: true, json: async () => ({ data: { match, game: structuredClone(game) } }) };
+      }
+      if (url.endsWith('/visits/1')) {
+        if (failCorrection) return { ok: false, json: async () => ({
+          detail: 'Übertragung fehlgeschlagen', code: failCorrection === true ? undefined : failCorrection,
+        }) };
+        game = correctionResponse ? structuredClone(correctionResponse) : structuredClone(game);
+        game.revision += 1;
+        return { ok: true, json: async () => ({ data: { match, game: structuredClone(game) } }) };
+      }
+      if (url.endsWith('/visits')) return { ok: true, json: async () => ({ data: { match, game: structuredClone(game) } }) };
+      throw new Error(`Unexpected request: ${url}`);
+    },
+    console: { error() {} },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+  await new Promise((resolve) => setImmediate(resolve));
+  await context.openGame(match.id);
+  return {
+    elements, requests, game,
+    click(action, extra = {}) {
+      elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action, ...extra } }) } });
+    },
+    respondWith(nextGame) { correctionResponse = nextGame; },
+    failCorrection(value) { failCorrection = value; },
+    failRefresh(value) { failRefresh = value; },
+    setServerGame(value) { game = structuredClone(value); },
+  };
+}
+
+test('correction preserves and revalidates the unfinished visit', async (t) => {
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  await t.test('cancelling restores darts, selection and multiplier without switching corrections', async () => {
+    const f = await correctionFixture();
+    f.click('number', { value: '20' });
+    f.click('select-current-dart', { index: '0' });
+    f.click('multiplier', { value: '2' });
+    f.click('correct-visit', { turn: '1' });
+    assert.equal(f.elements.backToMatches.disabled, true);
+    f.click('number', { value: '5' });
+    f.click('correct-visit', { turn: '1' });
+    assert.match(f.elements.gameContent.innerHTML, />S5<\/button>/);
+    f.click('cancel-correction');
+    assert.match(f.elements.gameContent.innerHTML, /class="game-dart is-selected"[^>]*>S20<\/button>/);
+    assert.equal(f.elements.backToMatches.disabled, false);
+    f.click('number', { value: '2' });
+    assert.match(f.elements.gameContent.innerHTML, />D2<\/button>/);
+  });
+
+  await t.test('a compatible changed score restores the draft without submitting it', async () => {
+    const f = await correctionFixture();
+    f.click('number', { value: '20' });
+    f.click('number', { value: '5' });
+    f.click('correct-visit', { turn: '1' });
+    const corrected = structuredClone(f.game);
+    corrected.snapshot.remainingScores.a = 80;
+    f.respondWith(corrected);
+    f.click('save-correction');
+    await settle();
+    assert.match(f.elements.gameContent.innerHTML, /data-action="select-current-dart"[^>]*>S20<\/button>[\s\S]*data-action="select-current-dart"[^>]*>S5<\/button>/);
+    assert.equal(f.requests.filter((request) => request.url.endsWith('/visits')).length, 0);
+    f.click('number', { value: '10' });
+    await settle();
+    const request = f.requests.find((item) => item.url.endsWith('/visits'));
+    assert.deepEqual(JSON.parse(request.options.body).darts.map((dart) => dart.value), [20, 5, 10]);
+  });
+
+  for (const scenario of [
+    { name: 'another team player', change: (game) => { game.snapshot.currentPlayerId = 'alex'; }, reason: /Spieler, Leg oder Wurfreihenfolge/ },
+    { name: 'another party', change: (game) => { game.snapshot.currentEntryId = 'b'; game.snapshot.currentPlayerId = 'bea'; }, reason: /Spieler, Leg oder Wurfreihenfolge/ },
+    { name: 'another leg', change: (game) => { game.snapshot.currentLeg = 2; }, reason: /Spieler, Leg oder Wurfreihenfolge/ },
+    { name: 'another turn', change: (game) => { game.visits.push({ ...game.visits[0], turnNumber: 2 }); }, reason: /Spieler, Leg oder Wurfreihenfolge/ },
+    { name: 'finished game', change: (game) => { game.status = 'awaiting_confirmation'; game.winnerEntryId = 'a'; }, reason: /Das Spiel läuft nicht mehr/ },
+    { name: 'bust', change: (game) => { game.snapshot.remainingScores.a = 20; }, reason: /Aufnahme wäre mit dem neuen Spielstand bereits beendet/ },
+    { name: 'checkout', double: true, change: (game) => { game.snapshot.remainingScores.a = 40; }, reason: /Aufnahme wäre mit dem neuen Spielstand bereits beendet/ },
+  ]) {
+    await t.test(`keeps the draft visible for ${scenario.name}`, async () => {
+      const f = await correctionFixture();
+      if (scenario.double) f.click('multiplier', { value: '2' });
+      f.click('number', { value: '20' });
+      f.click('correct-visit', { turn: '1' });
+      const corrected = structuredClone(f.game);
+      scenario.change(corrected);
+      f.respondWith(corrected);
+      f.click('save-correction');
+      await settle();
+      assert.match(f.elements.gameContent.innerHTML, scenario.reason);
+      assert.match(f.elements.gameContent.innerHTML, /Aufnahme von Ada/);
+      assert.match(f.elements.gameContent.innerHTML, new RegExp(`class="game-dart">${scenario.double ? 'D20' : 'S20'}<`));
+      assert.equal(f.elements.backToMatches.disabled, true);
+      f.click('number', { value: '1' });
+      assert.equal(f.requests.filter((request) => request.url.endsWith('/visits')).length, 0);
+      f.elements.backToMatches.handlers.click();
+      assert.equal(f.elements.gameView.hidden, false);
+      f.click('discard-suspended-draft');
+      assert.doesNotMatch(f.elements.gameContent.innerHTML, /Zwischengespeicherte Aufnahme/);
+      assert.equal(f.elements.backToMatches.disabled, false);
+    });
+  }
+
+  await t.test('a failed correction keeps the draft through retry and cancellation', async () => {
+    const f = await correctionFixture();
+    f.click('number', { value: '20' });
+    f.click('correct-visit', { turn: '1' });
+    f.failCorrection(true);
+    f.click('save-correction');
+    await settle();
+    assert.match(f.elements.gameContent.innerHTML, /Übertragung fehlgeschlagen/);
+    f.click('correct-visit', { turn: '1' });
+    f.click('cancel-correction');
+    assert.match(f.elements.gameContent.innerHTML, /Übertragung fehlgeschlagen/);
+    f.click('discard-pending');
+    assert.match(f.elements.gameContent.innerHTML, /data-action="select-current-dart"[^>]*>S20<\/button>/);
+    f.click('correct-visit', { turn: '1' });
+    f.click('save-correction');
+    await settle();
+    f.failCorrection(false);
+    f.click('retry-visit');
+    await settle();
+    assert.match(f.elements.gameContent.innerHTML, /data-action="select-current-dart"[^>]*>S20<\/button>/);
+  });
+
+  await t.test('another correction can make a suspended draft usable again', async () => {
+    const f = await correctionFixture();
+    f.click('number', { value: '20' });
+    f.click('correct-visit', { turn: '1' });
+    const incompatible = structuredClone(f.game);
+    incompatible.snapshot.remainingScores.a = 20;
+    f.respondWith(incompatible);
+    f.click('save-correction');
+    await settle();
+    assert.match(f.elements.gameContent.innerHTML, /Zwischengespeicherte Aufnahme/);
+    f.click('correct-visit', { turn: '1' });
+    f.respondWith(f.game);
+    f.click('save-correction');
+    await settle();
+    assert.doesNotMatch(f.elements.gameContent.innerHTML, /Zwischengespeicherte Aufnahme/);
+    assert.match(f.elements.gameContent.innerHTML, /data-action="select-current-dart"[^>]*>S20<\/button>/);
+  });
+
+  await t.test('a revision conflict requires a successful refresh before restoring the draft', async () => {
+    const f = await correctionFixture();
+    f.click('number', { value: '20' });
+    f.click('correct-visit', { turn: '1' });
+    f.failCorrection('GAME_REVISION_CONFLICT');
+    f.click('save-correction');
+    await settle();
+    assert.match(f.elements.gameContent.innerHTML, /data-action="discard-pending" disabled/);
+    f.click('discard-pending');
+    assert.match(f.elements.gameContent.innerHTML, /Spielstand aktualisieren/);
+    f.failRefresh(true);
+    f.click('refresh-game');
+    await settle();
+    assert.match(f.elements.gameContent.innerHTML, /Aktualisierung fehlgeschlagen/);
+    assert.match(f.elements.gameContent.innerHTML, /data-action="discard-pending" disabled/);
+    const updated = structuredClone(f.game);
+    updated.revision += 1;
+    updated.snapshot.currentPlayerId = 'bea';
+    f.setServerGame(updated);
+    f.failRefresh(false);
+    f.click('refresh-game');
+    await settle();
+    f.click('discard-pending');
+    assert.match(f.elements.gameContent.innerHTML, /Spieler, Leg oder Wurfreihenfolge/);
+    assert.match(f.elements.gameContent.innerHTML, /class="game-dart">S20</);
+  });
+});
+
 test('health icons reflect backend and database failures and recovery', async () => {
   const elements = makeElements();
   let backend = true;

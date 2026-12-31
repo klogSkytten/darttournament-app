@@ -367,11 +367,31 @@ function renderSlide(slide, current) {
     ${available ? '' : '<p class="empty">Ergebnisse sind noch nicht verfügbar.</p>'}`;
 }
 
+function fitCurrentGames() {
+  const grid = page.querySelector('.current-games');
+  if (!grid) return;
+  grid.style.fontSize = '';
+  const bounds = grid.getBoundingClientRect();
+  const availableHeight = grid.parentElement.getBoundingClientRect().bottom - bounds.top;
+  if (availableHeight > 0 && bounds.height > availableHeight) {
+    let min = 0;
+    let max = 100;
+    for (let i = 0; i < 16; i += 1) {
+      const size = (min + max) / 2;
+      grid.style.fontSize = `${size}%`;
+      if (grid.getBoundingClientRect().height <= availableHeight) min = size;
+      else max = size;
+    }
+    grid.style.fontSize = `${min}%`;
+  }
+}
+
 function render() {
   const html = renderSlide(sequence[position], data);
   if (renderedHtml !== html) {
     page.innerHTML = html;
     renderedHtml = html;
+    fitCurrentGames();
   }
 }
 
@@ -428,3 +448,4 @@ setInterval(() => { void refresh(); }, 2000);
 setInterval(advance, 250);
 window.addEventListener('pagehide', () => { void heartbeat(true); });
 window.addEventListener('pageshow', () => { void heartbeat().catch(showError); });
+window.addEventListener('resize', fitCurrentGames);

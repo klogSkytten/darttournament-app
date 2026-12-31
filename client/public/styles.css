@@ -40,6 +40,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .service-indicator.is-unavailable { color: #dc2626; }
 main { width: min(100%, 760px); margin: 0 auto; padding: 20px; overflow-y: auto; }
 main:has(#gameView:not([hidden])) { overflow: hidden; }
+main:has(#gameView:not([hidden])):has(.game-suspended-draft),
+main:has(#gameView:not([hidden])):has(.game-pending) { overflow-y: auto; }
 .surface-inset { padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: rgb(255 255 255 / 75%); }
 .form-section, .tournament-card { margin-bottom: 16px; }
 .tournament-card { display: flex; align-items: flex-start; gap: 14px; }

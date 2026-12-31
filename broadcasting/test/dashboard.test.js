@@ -4,14 +4,13 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-function dashboard() {
-  const page = { innerHTML: '' };
+function dashboard(page = { innerHTML: '', querySelector: () => null }, handlers = {}) {
   const error = { hidden: true, textContent: '' };
   const context = vm.createContext({
     document: { getElementById: (id) => id === 'display' ? page : error },
     crypto: { getRandomValues: (array) => array },
     navigator: {},
-    window: { addEventListener() {} },
+    window: { addEventListener(event, handler) { handlers[event] = handler; } },
     setInterval() {},
     fetch: async (url) => ({
       ok: true,
@@ -118,6 +117,35 @@ test('active games remain paginated without dropping games', () => {
   assert.equal((first.match(/class="card game"/g) || []).length, 10);
   assert.match(second, /Board 11 · Spiel 11/);
   assert.equal((second.match(/class="card game"/g) || []).length, 1);
+});
+
+test('active game cards fit the available height and are recalculated on resize', () => {
+  let height = 300;
+  let bottom = 250;
+  const grid = {
+    style: { fontSize: '' },
+    getBoundingClientRect() {
+      const size = this.style.fontSize ? parseFloat(this.style.fontSize) / 100 : 1;
+      return { top: 50, height: height * size };
+    },
+    parentElement: { getBoundingClientRect: () => ({ bottom }) },
+  };
+  const page = { innerHTML: '', querySelector: () => grid };
+  const handlers = {};
+  const context = dashboard(page, handlers);
+  context.input = fixture();
+  vm.runInContext("data = input; sequence = [{ kind: 'current' }]; render();", context);
+  assert.ok(Math.abs(parseFloat(grid.style.fontSize) - 200 / 300 * 100) < 0.01);
+  assert.ok(grid.getBoundingClientRect().height <= 200);
+
+  bottom = 400;
+  handlers.resize();
+  assert.equal(grid.style.fontSize, '');
+
+  height = 500;
+  handlers.resize();
+  assert.ok(Math.abs(parseFloat(grid.style.fontSize) - 350 / 500 * 100) < 0.01);
+  assert.ok(grid.getBoundingClientRect().height <= 350);
 });
 
 test('slide selection changes at the next cycle, not during the current one', () => {

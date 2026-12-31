@@ -46,6 +46,7 @@ let currentMatchId = null;
 let currentMatch = null;
 let currentGame = null;
 let currentDraft = [];
+let suspendedDraft = null;
 let selectedMultiplier = 1;
 let selectedCurrentDraftDart = null;
 let correctionTurn = null;
@@ -53,6 +54,7 @@ let selectedCorrectionDart = 0;
 let correctionStartScore = null;
 let correctionOpened = false;
 let pendingVisit = null;
+let pendingNeedsRefresh = false;
 let gameBusy = false;
 let selectedBullWinnerEntryId = null;
 let selectedFirstThrowers = {};
@@ -271,6 +273,7 @@ matchList.addEventListener('click', (event) => {
 });
 
 backToMatches.addEventListener('click', () => {
+  if (suspendedDraft) return;
   closeGameView();
   matchList.textContent = 'Spiele werden geladen …';
   void loadAssignedMatches();
@@ -396,11 +399,68 @@ function inspectDarts(darts, startScore, startOpened) {
   return { status: darts.length === 3 ? 'complete' : null, processed: darts.length };
 }
 
+function suspendedDraftProblem() {
+  if (!suspendedDraft) return '';
+  const snapshot = currentGame.snapshot;
+  if (currentGame.status !== 'playing') return 'Das Spiel läuft nicht mehr.';
+  if (snapshot.currentEntryId !== suspendedDraft.entryId
+    || snapshot.currentPlayerId !== suspendedDraft.playerId
+    || snapshot.currentSet !== suspendedDraft.setNumber
+    || snapshot.currentLeg !== suspendedDraft.legNumber
+    || currentGame.visits.length !== suspendedDraft.visitCount) {
+    return 'Spieler, Leg oder Wurfreihenfolge haben sich geändert.';
+  }
+  const score = snapshot.remainingScores[suspendedDraft.entryId];
+  const opened = snapshot.openedEntries?.[suspendedDraft.entryId];
+  if (!Number.isFinite(score) || typeof opened !== 'boolean') {
+    return 'Der aktuelle Spielstand kann nicht geprüft werden.';
+  }
+  const outcome = inspectDarts(suspendedDraft.darts, score, opened).status;
+  if (outcome === 'bust' || outcome === 'checkout' || outcome === 'complete') {
+    return 'Die Aufnahme wäre mit dem neuen Spielstand bereits beendet.';
+  }
+  return '';
+}
+
+function restoreSuspendedDraft() {
+  if (!suspendedDraft || suspendedDraftProblem()) return;
+  currentDraft = suspendedDraft.darts;
+  selectedCurrentDraftDart = suspendedDraft.selectedDart;
+  selectedMultiplier = suspendedDraft.multiplier;
+  suspendedDraft = null;
+}
+
+function openVisitCorrection(visit) {
+  if (!visit || gameBusy || pendingVisit || correctionTurn !== null) return;
+  if (currentDraft.length && !suspendedDraft) {
+    const snapshot = currentGame.snapshot;
+    suspendedDraft = {
+      darts: currentDraft.map((dart) => ({ ...dart })),
+      entryId: snapshot.currentEntryId,
+      playerId: snapshot.currentPlayerId,
+      setNumber: snapshot.currentSet,
+      legNumber: snapshot.currentLeg,
+      visitCount: currentGame.visits.length,
+      selectedDart: selectedCurrentDraftDart,
+      multiplier: selectedMultiplier,
+    };
+  }
+  correctionTurn = visit.turnNumber;
+  currentDraft = visit.darts.map((dart) => ({ ...dart }));
+  selectedCurrentDraftDart = null;
+  selectedMultiplier = 1;
+  correctionStartScore = visit.startScore;
+  correctionOpened = visit.openedAtStart;
+  selectedCorrectionDart = 0;
+  gameError = '';
+  renderGame();
+}
+
 function beginDart(dart) {
   const configuredNoBullOff = currentGame?.status === 'ready'
     && currentMatch?.rules.bullOutRule === 'no_bullout'
     && currentGame.setup?.teamFirstThrowers;
-  if (!currentGame || gameBusy || pendingVisit
+  if (!currentGame || gameBusy || pendingVisit || (suspendedDraft && correctionTurn === null)
     || (currentGame.status !== 'playing' && !configuredNoBullOff
       && !(correctionTurn !== null && currentGame.status === 'awaiting_confirmation'))) return;
   if (correctionTurn !== null) {
@@ -479,6 +539,7 @@ function renderGameSetup() {
 
 function renderGame() {
   if (!currentGame || !currentMatch) return;
+  backToMatches.disabled = Boolean(suspendedDraft);
   const configuredNoBullOff = currentGame.status === 'ready'
     && currentMatch.rules.bullOutRule === 'no_bullout'
     && currentGame.setup?.teamFirstThrowers;
@@ -534,7 +595,7 @@ function renderGame() {
         : ''}</span>`;
     const scoreTag = lastVisit ? 'button' : 'div';
     const correctionAttributes = lastVisit
-      ? ` type="button" data-action="correct-visit" data-turn="${lastVisit.turnNumber}"`
+      ? ` type="button" data-action="correct-visit" data-turn="${lastVisit.turnNumber}"${gameBusy || pendingVisit || correctionTurn !== null ? ' disabled' : ''}`
       : '';
     return `<${scoreTag} class="game-score${party.id === currentEntryId ? ' is-current' : ''}"${correctionAttributes}>
       <strong class="game-score-name">${escapeHtml(partyName(party))}</strong>
@@ -559,6 +620,8 @@ function renderGame() {
     <div class="game-current-turn"><strong>${escapeHtml(currentTurn)}</strong> ist an der Reihe</div>` : '';
   const correctionOutcome = correctionTurn === null ? null
     : inspectDarts(currentDraft, correctionStartScore, correctionOpened).status;
+  const draftBlocked = Boolean(suspendedDraft && correctionTurn === null);
+  const inputDisabled = gameBusy || pendingVisit || draftBlocked;
   const canSaveCorrection = correctionTurn !== null
     && (currentDraft.length === 3 || correctionOutcome === 'bust' || correctionOutcome === 'checkout');
   const draft = currentDraft.map((dart, index) => {
@@ -575,7 +638,7 @@ function renderGame() {
         <div class="game-darts">${draft}</div>
         <div class="game-correction-actions">
           <button type="button" class="game-correction-button game-correction-cancel" data-action="cancel-correction"
-            aria-label="Abbrechen" title="Abbrechen"${pendingVisit ? ' disabled' : ''}>
+            aria-label="Abbrechen" title="Abbrechen"${gameBusy || pendingVisit ? ' disabled' : ''}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>
           </button>
           <button type="button" class="game-correction-button game-correction-save" data-action="save-correction"
@@ -584,27 +647,27 @@ function renderGame() {
           </button>
         </div>
       </div>` : `<div class="game-darts">${draft}</div>`;
-  const input = currentGame.status === 'playing' || configuredNoBullOff || correctionTurn !== null ? `
+  const input = !draftBlocked && (currentGame.status === 'playing' || configuredNoBullOff || correctionTurn !== null) ? `
     <section class="game-panel">
       <h2>${correctionTurn === null ? 'Aufnahme' : 'Aufnahme korrigieren'}</h2>
       ${draftArea}
       <div class="game-keypad">${Array.from({ length: 20 }, (_, index) => index + 1).map((value) =>
-        `<button type="button" class="game-key" data-action="number" data-value="${value}"${gameBusy || pendingVisit ? ' disabled' : ''}>${value}</button>`
+        `<button type="button" class="game-key" data-action="number" data-value="${value}"${inputDisabled ? ' disabled' : ''}>${value}</button>`
       ).join('')}
-        <button type="button" class="game-key" data-action="bull"${selectedMultiplier === 3 || gameBusy || pendingVisit ? ' disabled' : ''}>BULL</button>
+        <button type="button" class="game-key" data-action="bull"${selectedMultiplier === 3 || inputDisabled ? ' disabled' : ''}>BULL</button>
       </div>
       <div class="game-controls">
-        <button type="button" class="game-key${selectedMultiplier === 2 ? ' is-selected' : ''}" data-action="multiplier" data-value="2"${gameBusy || pendingVisit ? ' disabled' : ''}>Double</button>
-        <button type="button" class="game-key${selectedMultiplier === 3 ? ' is-selected' : ''}" data-action="multiplier" data-value="3"${gameBusy || pendingVisit ? ' disabled' : ''}>Triple</button>
-        <button type="button" class="game-key" data-action="number" data-value="0"${selectedMultiplier !== 1 || gameBusy || pendingVisit ? ' disabled' : ''}>0</button>
-        <button type="button" class="game-key" data-action="bouncer"${gameBusy || pendingVisit ? ' disabled' : ''}>Bouncer</button>
+        <button type="button" class="game-key${selectedMultiplier === 2 ? ' is-selected' : ''}" data-action="multiplier" data-value="2"${inputDisabled ? ' disabled' : ''}>Double</button>
+        <button type="button" class="game-key${selectedMultiplier === 3 ? ' is-selected' : ''}" data-action="multiplier" data-value="3"${inputDisabled ? ' disabled' : ''}>Triple</button>
+        <button type="button" class="game-key" data-action="number" data-value="0"${selectedMultiplier !== 1 || inputDisabled ? ' disabled' : ''}>0</button>
+        <button type="button" class="game-key" data-action="bouncer"${inputDisabled ? ' disabled' : ''}>Bouncer</button>
       </div>
     </section>` : '';
   const result = currentGame.status === 'awaiting_confirmation' && correctionTurn === null ? `
     <section class="game-panel">
       <h2>Spiel beendet</h2>
       <p class="game-result">${escapeHtml(winnerName)} hat gewonnen.</p>
-      <div class="game-actions game-result-actions"><button type="button" class="button button-secondary" data-action="continue-correction"${gameBusy ? ' disabled' : ''}>Korrektur</button><button type="button" class="button button-primary" data-action="complete-game"${gameBusy ? ' disabled' : ''}>Abschließen</button></div>
+      <div class="game-actions game-result-actions"><button type="button" class="button button-secondary" data-action="continue-correction"${gameBusy || pendingVisit ? ' disabled' : ''}>Korrektur</button><button type="button" class="button button-primary" data-action="complete-game"${gameBusy || pendingVisit || suspendedDraft ? ' disabled' : ''}>Abschließen</button></div>
     </section>` : '';
   const bullCorrection = currentGame.status === 'playing' && !currentGame.visits.length
     && currentMatch.rules.bullOutRule !== 'no_bullout' ? `
@@ -612,18 +675,30 @@ function renderGame() {
         `<button type="button" class="button ${currentGame.setup.bullOffWinnerEntryId === party.id ? 'button-primary' : 'button-secondary'}" data-action="correct-bull" data-entry-id="${escapeHtml(party.id)}">${escapeHtml(partyName(party))}</button>`
       ).join('')}</div></section>` : '';
   const pending = pendingVisit ? `
-    <section class="game-panel">
+    <section class="game-panel game-pending">
       <p class="game-notice" role="alert">${escapeHtml(gameError || 'Aufnahme noch nicht bestätigt.')}</p>
       <div class="game-darts">${pendingVisit.darts.map((dart) => `<span class="game-dart">${escapeHtml(displayDart(dart))}</span>`).join('')}</div>
-      ${gameErrorCode === 'GAME_REVISION_CONFLICT'
+      ${gameErrorCode === 'GAME_REVISION_CONFLICT' || pendingNeedsRefresh
         ? '<button type="button" class="button button-primary" data-action="refresh-game">Spielstand aktualisieren</button>'
         : `<button type="button" class="button button-primary" data-action="retry-visit"${gameBusy ? ' disabled' : ''}>Erneut übertragen</button>`}
-      <button type="button" class="button button-secondary" data-action="discard-pending">Aufnahme verwerfen</button>
+      ${pendingNeedsRefresh ? '<p class="game-notice">Aktualisiere zuerst den Spielstand, damit die zwischengespeicherte Aufnahme geprüft werden kann.</p>' : ''}
+      <button type="button" class="button button-secondary" data-action="discard-pending"${gameBusy || pendingNeedsRefresh ? ' disabled' : ''}>Aufnahme verwerfen</button>
+    </section>` : '';
+  const suspendedParty = suspendedDraft && parties.find((party) => party.id === suspendedDraft.entryId);
+  const suspendedPlayer = suspendedParty?.members.find((member) => member.id === suspendedDraft.playerId);
+  const suspended = draftBlocked ? `
+    <section class="game-panel game-suspended-draft">
+      <h2>Zwischengespeicherte Aufnahme</h2>
+      <p class="game-notice" role="alert">${escapeHtml(suspendedDraftProblem())} Die Aufnahme wurde nicht übernommen. Korrigiere den Spielstand erneut oder verwirf die Aufnahme.</p>
+      ${suspendedPlayer ? `<p>Aufnahme von ${escapeHtml(currentPlayerName(suspendedPlayer, parties))}</p>` : ''}
+      <div class="game-darts">${suspendedDraft.darts.map((dart) => `<span class="game-dart">${escapeHtml(displayDart(dart))}</span>`).join('')}</div>
+      <button type="button" class="button button-secondary" data-action="discard-suspended-draft">Aufnahme verwerfen</button>
     </section>` : '';
   gameContent.innerHTML = `
     ${renderGameInfo(currentMatch.rules)}
     <section class="game-scoreboard">${scoreboard}</section>
     ${currentTurnCard}
+    ${suspended}
     ${input}
     ${result}
     ${pending}
@@ -636,8 +711,11 @@ async function openGame(matchId) {
   storeGameId(matchId);
   autoResumeGame = false;
   currentDraft = [];
+  suspendedDraft = null;
+  backToMatches.disabled = false;
   selectedCurrentDraftDart = null;
   pendingVisit = null;
+  pendingNeedsRefresh = false;
   correctionTurn = null;
   correctionStartScore = null;
   correctionOpened = false;
@@ -666,8 +744,11 @@ function closeGameView() {
   currentMatch = null;
   currentGame = null;
   currentDraft = [];
+  suspendedDraft = null;
+  backToMatches.disabled = false;
   selectedCurrentDraftDart = null;
   pendingVisit = null;
+  pendingNeedsRefresh = false;
   correctionTurn = null;
   correctionStartScore = null;
   correctionOpened = false;
@@ -679,13 +760,14 @@ function closeGameView() {
 }
 
 async function refreshCurrentGame(force = false) {
-  if (!currentMatchId || gameBusy || (!force && (currentDraft.length || correctionTurn !== null || pendingVisit))) return;
+  if (!currentMatchId || gameBusy || (!force && (currentDraft.length || suspendedDraft || correctionTurn !== null || pendingVisit))) return;
   try {
     const payload = await requestGame(`/api/client/matches/${encodeURIComponent(currentMatchId)}/game`);
     if (payload.game.revision !== currentGame?.revision || payload.game.status !== currentGame?.status) {
       currentMatch = payload.match;
       currentGame = payload.game;
     }
+    pendingNeedsRefresh = false;
     gameErrorCode = '';
     gameError = pendingVisit
       ? 'Spielstand aktualisiert. Prüfe die Aufnahme, bevor du sie erneut überträgst.'
@@ -719,14 +801,17 @@ async function submitVisit(darts, turnNumber = null) {
     currentDraft = [];
     selectedCurrentDraftDart = null;
     pendingVisit = null;
+    pendingNeedsRefresh = false;
     correctionTurn = null;
     correctionStartScore = null;
     correctionOpened = false;
     selectedCorrectionDart = 0;
+    if (turnNumber !== null) restoreSuspendedDraft();
     gameError = '';
     gameErrorCode = '';
   } catch (error) {
     setGameError(error);
+    if (suspendedDraft && error.code === 'GAME_REVISION_CONFLICT') pendingNeedsRefresh = true;
     console.error('Could not save client visit:', error);
   } finally {
     gameBusy = false;
@@ -758,7 +843,7 @@ async function startGame() {
 }
 
 async function completeGame() {
-  if (gameBusy || !currentGame) return;
+  if (gameBusy || !currentGame || suspendedDraft) return;
   gameBusy = true;
   gameError = '';
   renderGame();
@@ -780,11 +865,13 @@ gameContent.addEventListener('click', (event) => {
   const button = event.target.closest?.('[data-action]');
   if (!button) return;
   const { action, value, entryId, turn, index } = button.dataset;
+  if (gameBusy) return;
   if (action === 'start-game') void startGame();
   else if (action === 'bull-winner') {
     selectedBullWinnerEntryId = entryId;
     renderGame();
   } else if (action === 'multiplier') {
+    if (pendingVisit || (suspendedDraft && correctionTurn === null)) return;
     const nextMultiplier = Number(value);
     selectedMultiplier = selectedMultiplier === nextMultiplier ? 1 : nextMultiplier;
     renderGame();
@@ -805,50 +892,41 @@ gameContent.addEventListener('click', (event) => {
     renderGame();
   } else if (action === 'correct-visit') {
     const visit = currentGame.visits.find((candidate) => candidate.turnNumber === Number(turn));
-    if (visit) {
-      correctionTurn = visit.turnNumber;
-      currentDraft = visit.darts.map((dart) => ({ ...dart }));
-      selectedCurrentDraftDart = null;
-      correctionStartScore = visit.startScore;
-      correctionOpened = visit.openedAtStart;
-      selectedCorrectionDart = 0;
-      gameError = '';
-      renderGame();
-    }
+    openVisitCorrection(visit);
   } else if (action === 'save-correction') {
     void submitVisit(currentDraft.slice(), correctionTurn);
   } else if (action === 'cancel-correction') {
+    if (pendingVisit) return;
     correctionTurn = null;
     currentDraft = [];
     selectedCurrentDraftDart = null;
     correctionStartScore = null;
     correctionOpened = false;
+    restoreSuspendedDraft();
     gameError = '';
     renderGame();
-  } else if (action === 'retry-visit' && pendingVisit) {
+  } else if (action === 'retry-visit' && pendingVisit && !pendingNeedsRefresh) {
     void submitVisit(pendingVisit.darts, pendingVisit.turnNumber);
   } else if (action === 'refresh-game') {
     void refreshCurrentGame(true);
   } else if (action === 'discard-pending') {
+    if (pendingNeedsRefresh) return;
     pendingVisit = null;
     currentDraft = [];
     selectedCurrentDraftDart = null;
     correctionTurn = null;
     correctionStartScore = null;
     correctionOpened = false;
+    restoreSuspendedDraft();
     gameError = '';
     gameErrorCode = '';
     renderGame();
   } else if (action === 'continue-correction') {
     const lastVisit = currentGame.visits[currentGame.visits.length - 1];
-    if (lastVisit) {
-      correctionTurn = lastVisit.turnNumber;
-      currentDraft = lastVisit.darts.map((dart) => ({ ...dart }));
-      selectedCurrentDraftDart = null;
-      correctionStartScore = lastVisit.startScore;
-      correctionOpened = lastVisit.openedAtStart;
-      selectedCorrectionDart = 0;
-    }
+    openVisitCorrection(lastVisit);
+  } else if (action === 'discard-suspended-draft' && suspendedDraft && correctionTurn === null && !pendingVisit) {
+    suspendedDraft = null;
+    selectedMultiplier = 1;
     renderGame();
   } else if (action === 'complete-game') void completeGame();
   else if (action === 'correct-bull') void correctBullOff(entryId);
