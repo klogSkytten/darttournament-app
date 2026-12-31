@@ -203,9 +203,8 @@ function slidePages(current) {
     return pages;
   }
   const config = tournament.draw?.configuration || {};
-  const pending = matches.matches.filter((match) => ['scheduled', 'in_progress'].includes(match.status));
   const running = matches.matches.filter((match) => match.status === 'in_progress');
-  if (enabled('broadcastNextMatches')) add('next', chunks(pending, 6).length);
+  if (enabled('broadcastNextMatches')) add('next', 1);
   if (enabled('broadcastCurrentMatches')) add('current', chunks(running, 10).length);
   if (config.groupPhaseEnabled && enabled('broadcastCurrentResults')) {
     const groups = groupStandings(current);
@@ -312,15 +311,14 @@ function renderSlide(slide, current) {
     return `${header('Auslosung', current)}${badges(chunks(entries, 10)[index] || [])}<div class="content">${content}</div>`;
   }
   if (slide.kind === 'next') {
-    const pending = matches.matches.filter((match) => ['scheduled', 'in_progress'].includes(match.status));
-    const items = chunks(pending, 6)[index] || [];
+    const items = matches.matches.filter((match) => match.status === 'scheduled');
     const byId = new Map(entries.map((entry) => [entry.id, entry]));
-    return `${header('Nächste Partien', current)}<div class="content">${items.length ? `<div class="match-list">${items.map((match) =>
+    return `${header('Nächste Partien', current)}<div class="content">${items.length ? `<div class="match-list"></div><template class="next-match-rows">${items.map((match) =>
       `<article class="match-row"><span>#${match.matchNumber}<small>${escapeHtml(match.phaseName)}</small></span>
       <strong>${escapeHtml(byId.has(match.participants[0]?.tournamentEntryId) ? entryName(byId.get(match.participants[0].tournamentEntryId)) : 'Offen')}</strong><span>vs.</span>
       <strong>${escapeHtml(byId.has(match.participants[1]?.tournamentEntryId) ? entryName(byId.get(match.participants[1].tournamentEntryId)) : 'Offen')}</strong>
-      <span>${match.status === 'in_progress' ? 'Läuft' : `Board ${match.boardNumber || '–'}`}</span></article>`
-    ).join('')}</div>` : '<p class="empty">Keine Partien vorhanden.</p>'}</div>`;
+      <span>Board ${match.boardNumber || '–'}</span></article>`
+    ).join('')}</template>` : '<p class="empty">Keine Partien vorhanden.</p>'}</div>`;
   }
   if (slide.kind === 'current') {
     const running = matches.matches.filter((match) => match.status === 'in_progress');
@@ -386,12 +384,33 @@ function fitCurrentGames() {
   }
 }
 
+function fitNextMatches() {
+  const list = page.querySelector('.match-list');
+  if (!list) return;
+  const rows = page.querySelector('.next-match-rows').content.children;
+  const bottom = list.parentElement.getBoundingClientRect().bottom;
+  list.replaceChildren();
+  for (const row of rows) {
+    const item = row.cloneNode(true);
+    list.append(item);
+    if (item.getBoundingClientRect().bottom > bottom) {
+      item.remove();
+      break;
+    }
+  }
+}
+
+function fitSlides() {
+  fitCurrentGames();
+  fitNextMatches();
+}
+
 function render() {
   const html = renderSlide(sequence[position], data);
   if (renderedHtml !== html) {
     page.innerHTML = html;
     renderedHtml = html;
-    fitCurrentGames();
+    fitSlides();
   }
 }
 
@@ -448,4 +467,5 @@ setInterval(() => { void refresh(); }, 2000);
 setInterval(advance, 250);
 window.addEventListener('pagehide', () => { void heartbeat(true); });
 window.addEventListener('pageshow', () => { void heartbeat().catch(showError); });
-window.addEventListener('resize', fitCurrentGames);
+window.addEventListener('resize', fitSlides);
+window.addEventListener('load', fitNextMatches, true);

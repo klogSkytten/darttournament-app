@@ -81,6 +81,71 @@ test('missing averages do not decide places when later criteria exist', () => {
   assert.equal(vm.runInContext("groupStandings(input)[0].map(row => row.place).join(',')", context), '1,1');
 });
 
+test('next matches use one slide and exclude running and completed matches', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.matches.matches = Array.from({ length: 10 }, (_, index) => ({
+    status: index === 1 ? 'in_progress' : index === 3 ? 'completed' : 'scheduled',
+    matchNumber: index + 1, boardNumber: 1, phaseName: 'Gruppe', participants: [],
+  }));
+  assert.equal(vm.runInContext("slidePages(input).filter(slide => slide.kind === 'next').length", context), 1);
+  const html = vm.runInContext("renderSlide({kind: 'next'}, input)", context);
+  assert.deepEqual(Array.from(html.matchAll(/<span>#(\d+)/g), (match) => Number(match[1])), [1, 3, 5, 6, 7, 8, 9, 10]);
+  assert.doesNotMatch(html, /Läuft/);
+
+  context.input.matches.matches = context.input.matches.matches.filter((match) => match.status !== 'scheduled');
+  assert.equal(vm.runInContext("slidePages(input).filter(slide => slide.kind === 'next').length", context), 1);
+  assert.match(vm.runInContext("renderSlide({kind: 'next'}, input)", context), /Keine Partien vorhanden/);
+  context.input.tournament.broadcast_options.broadcastNextMatches = false;
+  assert.equal(vm.runInContext("slidePages(input).filter(slide => slide.kind === 'next').length", context), 0);
+});
+
+test('next matches show only complete rows and recalculate on resize', () => {
+  let bottom = 239;
+  const list = {
+    items: [],
+    parentElement: { getBoundingClientRect: () => ({ bottom }) },
+    replaceChildren() { this.items = []; },
+    append(item) { this.items.push(item); },
+  };
+  const rows = [50, 70, 80, 40].map((height) => ({
+    cloneNode() {
+      return {
+        height,
+        getBoundingClientRect() {
+          const index = list.items.indexOf(this);
+          return { bottom: 20 + list.items.slice(0, index + 1).reduce((sum, item) => sum + item.height, 0) + index * 10 };
+        },
+        remove() { list.items.splice(list.items.indexOf(this), 1); },
+      };
+    },
+  }));
+  const page = {
+    innerHTML: '',
+    querySelector(selector) {
+      if (selector === '.match-list') return list;
+      if (selector === '.next-match-rows') return { content: { children: rows } };
+      return null;
+    },
+  };
+  const handlers = {};
+  const context = dashboard(page, handlers);
+  vm.runInContext('fitNextMatches()', context);
+  assert.deepEqual(list.items.map((item) => item.height), [50, 70]);
+
+  bottom = 290;
+  handlers.resize();
+  assert.deepEqual(list.items.map((item) => item.height), [50, 70, 80, 40]);
+
+  bottom = 240;
+  handlers.resize();
+  assert.deepEqual(list.items.map((item) => item.height), [50, 70, 80]);
+
+  bottom = 69;
+  handlers.resize();
+  assert.equal(list.items.length, 0);
+});
+
 test('active games use live score, remaining points and combined team average', () => {
   const context = dashboard();
   context.input = fixture();
@@ -130,7 +195,7 @@ test('active game cards fit the available height and are recalculated on resize'
     },
     parentElement: { getBoundingClientRect: () => ({ bottom }) },
   };
-  const page = { innerHTML: '', querySelector: () => grid };
+  const page = { innerHTML: '', querySelector: (selector) => selector === '.current-games' ? grid : null };
   const handlers = {};
   const context = dashboard(page, handlers);
   context.input = fixture();
