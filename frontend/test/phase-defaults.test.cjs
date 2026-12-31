@@ -53,6 +53,7 @@ async function createApp() {
   };
   const requests = [];
   const documentHandlers = {};
+  const windowHandlers = {};
   const context = vm.createContext({
     document: {
       getElementById: (id) => elements[id] || null,
@@ -60,7 +61,10 @@ async function createApp() {
       querySelectorAll: () => [],
       addEventListener(event, callback) { (documentHandlers[event] ||= []).push(callback); }
     },
-    window: { setInterval() {}, setTimeout() {}, clearTimeout() {} },
+    window: {
+      setInterval() {}, setTimeout() {}, clearTimeout() {},
+      addEventListener(event, callback) { windowHandlers[event] = callback; }
+    },
     fetch: async (url, options = {}) => {
       requests.push({ url, options });
       const data = Object.hasOwn(responses, url)
@@ -76,7 +80,7 @@ async function createApp() {
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
   vm.runInContext(source, context);
   await new Promise((resolve) => setImmediate(resolve));
-  return { context, responses, requests, elements, selectors, documentHandlers };
+  return { context, responses, requests, elements, selectors, documentHandlers, windowHandlers };
 }
 
 test('broadcast options are restored per tournament and highscores can be enabled', async () => {
@@ -467,6 +471,16 @@ test('opening an unstarted tournament activates it for clients', async () => {
   await vm.runInContext(`openTournament('first')`, context);
   const activation = requests.find((request) => request.url === '/api/tournaments/first/client-activation');
   assert.equal(activation.options.method, 'PUT');
+});
+
+test('the dashboard is told which tournament is open until the tab closes', async () => {
+  const { context, requests, windowHandlers } = await createApp();
+  vm.runInContext(`state.tournaments = [{ id: 'done', name: 'Done', status: 'finished' }]`, context);
+  await vm.runInContext(`openTournament('done')`, context);
+  windowHandlers.pagehide();
+  const reports = requests.filter((request) => request.url === '/api/tournaments/done/frontend-open');
+  assert.deepEqual(reports.map((request) => JSON.parse(request.options.body).open), [true, false]);
+  assert.equal(reports[1].options.keepalive, true);
 });
 
 test('header client status counts online clients of the active tournament', async () => {

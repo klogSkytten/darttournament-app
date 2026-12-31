@@ -3223,6 +3223,7 @@ function bindStepActions() {
       state.currentTournamentName = tournament.name;
       state.currentTournamentDate = tournament.tournament_date;
       state.currentTournamentStatus = tournament.status || 'draft';
+      if (!isEditing) void reportTournamentOpen(tournament.id, true);
       state.participationFeeEnabled = tournament.participation_fee_enabled === true;
       state.configuration.boardCount = tournament.dartboard_count ? String(tournament.dartboard_count) : '';
       if (!isEditing) {
@@ -3730,6 +3731,20 @@ async function activateClientTournament(id) {
   return result.data;
 }
 
+// Tells the dashboard which tournament is open here; keepalive lets the request outlive a closing tab.
+async function reportTournamentOpen(id, open) {
+  if (!id) return;
+  try {
+    await apiRequest(`/api/tournaments/${encodeURIComponent(id)}/frontend-open`, {
+      method: 'PUT',
+      body: JSON.stringify({ open }),
+      keepalive: true
+    });
+  } catch (error) {
+    showNotice(`Das Dashboard konnte nicht informiert werden: ${error.message}`, 'error');
+  }
+}
+
 async function openTournament(id) {
   const tournament = state.tournaments.find((item) => item.id === id);
   if (!tournament) return;
@@ -3746,6 +3761,7 @@ async function openTournament(id) {
   }
   const tournamentChanged = state.currentTournamentId !== tournament.id;
   state.currentTournamentId = tournament.id;
+  void reportTournamentOpen(tournament.id, true);
   if (tournamentChanged) {
     resetTournamentRuleConfiguration();
     resetPhaseDefaults(currentTournamentEntries().length);
@@ -3783,6 +3799,7 @@ document.addEventListener('click', (event) => {
   const newTournamentControl = event.target.closest('[data-new-tournament]');
   if (newTournamentControl) {
     event.preventDefault();
+    void reportTournamentOpen(state.currentTournamentId, false);
     state.currentTournamentId = null;
     state.currentTournamentName = 'Neues Turnier';
     state.currentTournamentDate = null;
@@ -3848,6 +3865,9 @@ document.getElementById('broadcastStatus').addEventListener('click', () => {
   if (displayWindow) displayWindow.opener = null;
   else showNotice('Das Broadcasting-Fenster wurde vom Browser blockiert.', 'error');
 });
+
+window.addEventListener('pagehide', () => { void reportTournamentOpen(state.currentTournamentId, false); });
+window.addEventListener('pageshow', () => { void reportTournamentOpen(state.currentTournamentId, true); });
 
 resetPhaseDefaults(0);
 renderStepNavigation();

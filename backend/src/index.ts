@@ -477,8 +477,11 @@ app.get('/api/client/tournament', async (_req, res) => {
 app.get('/api/broadcast/tournament', async (_req, res) => {
   try {
     const result = await database.query(
+      // A finished tournament stays on the dashboard while the frontend has it open.
       `SELECT id, name, status, draw, broadcast_options, broadcast_draw_opened, broadcast_draw_preview
-       FROM tournaments WHERE client_active`,
+       FROM tournaments WHERE client_active OR (frontend_open AND status = 'finished')
+       ORDER BY (status = 'running') DESC, frontend_open DESC
+       LIMIT 1`,
     );
     return res.status(200).json({ ok: true, data: result.rows[0] ?? null });
   } catch (error) {
@@ -529,6 +532,25 @@ app.patch('/api/tournaments/:id/broadcast', async (req, res) => {
   } catch (error) {
     console.error('Failed to update broadcast settings:', error);
     return res.status(500).json({ ok: false, message: 'Could not update broadcast settings' });
+  }
+});
+
+app.put('/api/tournaments/:id/frontend-open', async (req, res) => {
+  const { open } = req.body ?? {};
+  if (!uuidPattern.test(req.params.id) || typeof open !== 'boolean') {
+    return res.status(400).json({ ok: false, message: 'Frontend state is invalid' });
+  }
+  try {
+    await database.query(
+      open
+        ? 'UPDATE tournaments SET frontend_open = (id = $1) WHERE frontend_open OR id = $1'
+        : 'UPDATE tournaments SET frontend_open = false WHERE id = $1',
+      [req.params.id],
+    );
+    return res.status(200).json({ ok: true });
+  } catch (error) {
+    console.error('Failed to update the tournament opened in the frontend:', error);
+    return res.status(500).json({ ok: false, message: 'Could not update frontend state' });
   }
 });
 

@@ -88,6 +88,17 @@ test('active client tournament is persistent, unique, and protected during play'
     assert.equal(broadcast.broadcast_draw_opened, true);
     assert.deepEqual(broadcast.broadcast_draw_preview, { groupPhaseEnabled: true, groupCount: 3 });
 
+    const frontendOpen = async (open) => {
+      assert.equal((await request(`/api/tournaments/${second.id}/frontend-open`, 'PUT', { open })).status, 200);
+      return (await request('/api/broadcast/tournament', 'GET')).data.id;
+    };
+    const setSecondStatus = (status) => admin.query(`UPDATE "${schema}".tournaments SET status = $2 WHERE id = $1`, [second.id, status]);
+    await setSecondStatus('finished');
+    assert.equal(await frontendOpen(true), second.id);
+    assert.equal((await request('/api/client/tournament', 'GET')).data.id, first.id);
+    assert.equal(await frontendOpen(false), first.id);
+    await setSecondStatus('draft');
+
     const boardPath = `/api/tournaments/${first.id}/boards`;
     assert.equal((await request(boardPath, 'PUT', { count: 0 })).status, 422);
     const defaultSettings = (await request('/api/settings', 'GET')).data;
