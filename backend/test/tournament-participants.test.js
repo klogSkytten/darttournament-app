@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import test from 'node:test';
 import { Pool } from 'pg';
+import { backfillMatchStatistics } from '../dist/match-statistics.js';
 import { plannedMatchCount } from '../dist/match-schedule.js';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -684,6 +685,29 @@ test('renaming a reused team preserves its identity and rolls back name conflict
     });
     const completed = await completeResponse.json();
     assert.equal(completeResponse.status, 200, JSON.stringify(completed));
+    const highscoresPath = `${base}/api/tournaments/${runningTournament.id}/highscores`;
+    const highscoresResponse = await fetch(highscoresPath);
+    assert.equal(highscoresResponse.status, 200);
+    const highscores = (await highscoresResponse.json()).data;
+    const winnerStats = highscores.players.find((player) => player.personId === teamFirstThrowers[activeMatch.participants[0].tournamentEntryId]);
+    assert.equal(winnerStats.average, 150.5);
+    assert.equal(winnerStats.first9Average, 150.5);
+    assert.equal(winnerStats.highestScore, 180);
+    assert.equal(winnerStats.highestCheckout, 121);
+    assert.deepEqual(highscores.scores.map((score) => score.score), [180, 121, 0]);
+    assert.deepEqual(highscores.checkoutScores.map((score) => score.score), [121]);
+    await scopedDatabase.query('DELETE FROM tournament_match_statistics WHERE match_id = $1', [activeMatch.id]);
+    await backfillMatchStatistics(scopedDatabase);
+    assert.deepEqual((await (await fetch(highscoresPath)).json()).data, highscores);
+    await scopedDatabase.query(
+      `UPDATE tournament_match_statistics SET version = 2,
+       statistics = '{"players":[],"scores":[],"checkoutScores":[]}'::jsonb WHERE match_id = $1`,
+      [activeMatch.id],
+    );
+    await backfillMatchStatistics(scopedDatabase);
+    assert.deepEqual((await (await fetch(highscoresPath)).json()).data, highscores);
+    await backfillMatchStatistics(scopedDatabase);
+    assert.deepEqual((await (await fetch(highscoresPath)).json()).data, highscores);
     const adminMatches = await (await fetch(`${base}/api/tournaments/${runningTournament.id}/matches`)).json();
     const completedMatch = adminMatches.data.matches.find((match) => match.id === activeMatch.id);
     assert.equal(completedMatch.status, 'completed');

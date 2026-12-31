@@ -6,6 +6,7 @@ import { bootstrapDatabase, cleanupLocalData, database, resetDatabase } from './
 import { parseGeneralSettings } from './settings.js';
 import { clientRouter, lockClientTournament, problem } from './clients.js';
 import { clientGameRouter } from './client-game.js';
+import { backfillMatchStatistics, tournamentStatistics } from './match-statistics.js';
 import type { DrawSeed, TournamentDraw } from './match-schedule.js';
 import {
   advanceTournament,
@@ -471,7 +472,7 @@ app.get('/api/broadcast/tournament', async (_req, res) => {
 
 const broadcastOptionNames = new Set([
   'broadcastWelcomeMessage', 'broadcastDraw', 'broadcastNextMatches',
-  'broadcastCurrentMatches', 'broadcastCurrentResults', 'broadcastLuckyLosers',
+  'broadcastCurrentMatches', 'broadcastHighscores', 'broadcastCurrentResults', 'broadcastLuckyLosers',
   'broadcastPlacementRound',
 ]);
 
@@ -1066,6 +1067,20 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
   } catch (error) {
     console.error('Failed to load tournament matches:', error);
     return res.status(500).json({ ok: false, message: 'Could not load tournament matches' });
+  }
+});
+
+app.get('/api/tournaments/:id/highscores', async (req, res) => {
+  if (!uuidPattern.test(req.params.id)) {
+    return res.status(400).json({ ok: false, message: 'Tournament ID is invalid' });
+  }
+  try {
+    const tournament = await database.query('SELECT id FROM tournaments WHERE id = $1', [req.params.id]);
+    if (!tournament.rowCount) return res.status(404).json({ ok: false, message: 'Tournament not found' });
+    return res.status(200).json({ ok: true, data: await tournamentStatistics(database, req.params.id) });
+  } catch (error) {
+    console.error('Failed to load tournament highscores:', error);
+    return res.status(500).json({ ok: false, message: 'Could not load tournament highscores' });
   }
 });
 
@@ -2206,6 +2221,7 @@ app.delete('/api/tournament-entries/:id', async (req, res) => {
 async function startServer(): Promise<void> {
   try {
     await bootstrapDatabase();
+    await backfillMatchStatistics(database);
     app.listen(config.port, () => {
       console.log(`Backend listening on port ${config.port}`);
     });

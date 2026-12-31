@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { orderAdditionalQualifiers, plannedProgressionMatches } from '../dist/tournament-progression.js';
+import { calculateGroupStandings, orderAdditionalQualifiers, plannedProgressionMatches } from '../dist/tournament-progression.js';
 
 function standing(entryId, groupIndex, place, wins) {
   return {
@@ -14,6 +14,58 @@ function standing(entryId, groupIndex, place, wins) {
   };
 }
 
+test('group placement uses sets and legs, then a direct comparison when an average is incomplete', () => {
+  const match = (winner, first, second, firstSets, secondSets, firstLegs, secondLegs) => ({
+    winnerEntryId: winner, hasStatistics: false, playerStats: {},
+    participants: [
+      { entryId: first, setsWon: firstSets, legsWon: firstLegs },
+      { entryId: second, setsWon: secondSets, legsWon: secondLegs },
+    ],
+  });
+  const matches = [
+    match('a', 'a', 'b', 1, 0, 2, 1),
+    match('c', 'a', 'c', 0, 1, 1, 2),
+    match('b', 'b', 'c', 1, 0, 2, 0),
+  ];
+  const rows = calculateGroupStandings([['a', 'b', 'c']], new Map(), matches, ['Siege'])[0];
+  assert.deepEqual(rows.map((row) => [row.entryId, row.place]), [['a', 1], ['b', 2], ['c', 3]]);
+  assert.ok(rows.every((row) => !row.averageComplete));
+});
+
+test('group placement compares averages only within equal sets and legs', () => {
+  const participants = [
+    { entryId: 'a', setsWon: 1, legsWon: 2 },
+    { entryId: 'b', setsWon: 0, legsWon: 1 },
+  ];
+  const matches = [
+    { winnerEntryId: 'a', participants, hasStatistics: true,
+      playerStats: { a: { points: 90, darts: 3 }, b: { points: 60, darts: 3 } } },
+    { winnerEntryId: 'b', participants: [
+      { entryId: 'a', setsWon: 0, legsWon: 1 }, { entryId: 'b', setsWon: 1, legsWon: 2 },
+    ], hasStatistics: true, playerStats: { a: { points: 90, darts: 3 }, b: { points: 60, darts: 3 } } },
+  ];
+  const members = new Map([['a', ['a']], ['b', ['b']]]);
+  assert.deepEqual(calculateGroupStandings([['a', 'b']], members, matches, [])[0].map((row) => row.place), [1, 2]);
+  matches[1].hasStatistics = false;
+  assert.deepEqual(calculateGroupStandings([['a', 'b']], members, matches, [])[0].map((row) => row.place), [1, 1]);
+});
+
+test('three tied entries use their complete mini-league when averages are missing', () => {
+  const game = (winner, loser) => ({
+    winnerEntryId: winner, hasStatistics: false, playerStats: {},
+    participants: [
+      { entryId: winner, setsWon: 1, legsWon: 2 },
+      { entryId: loser, setsWon: 0, legsWon: 0 },
+    ],
+  });
+  const matches = [
+    game('a', 'b'), game('a', 'c'), game('b', 'c'), game('d', 'a'),
+    game('e', 'a'), game('b', 'd'), game('c', 'd'), game('c', 'e'),
+  ];
+  const rows = calculateGroupStandings([['a', 'b', 'c', 'd', 'e']], new Map(), matches, [])[0];
+  assert.deepEqual(rows.slice(0, 3).map((row) => [row.entryId, row.place]), [['a', 1], ['b', 2], ['c', 3]]);
+});
+
 test('group-crossing qualification ties reserve only the remaining places', () => {
   const standings = [
     [standing('a1', 0, 1, 2), standing('a2', 0, 2, 0)],
@@ -25,6 +77,21 @@ test('group-crossing qualification ties reserve only the remaining places', () =
   assert.deepEqual(qualification.qualifiers, ['a1', 'b1']);
   assert.deepEqual(qualification.tiedQualifierIds, ['a2', 'b2']);
   assert.equal(qualification.qualifyingSlots, 1);
+});
+
+test('missing averages affect only cross-group candidates tied on earlier criteria', () => {
+  const candidate = (id, group, wins, points, complete = true) => ({
+    ...standing(id, group, 2, wins), points, darts: points ? 9 : 0, averageComplete: complete,
+  });
+  const candidates = [
+    candidate('a2', 0, 1, 270), candidate('b2', 1, 1, 180),
+    candidate('c2', 2, 0, 0, false), candidate('d2', 3, 0, 150),
+  ];
+  const standings = candidates.map((row, group) => [standing(`${group}1`, group, 1, 2), row]);
+  const criteria = ['Platzierung', 'Siege', '3-Dart-Average'];
+  assert.deepEqual(orderAdditionalQualifiers(standings, 5, criteria).additionalQualifiers, ['a2']);
+  candidates[0].averageComplete = false;
+  assert.deepEqual(orderAdditionalQualifiers(standings, 5, criteria).tiedQualifierIds.sort(), ['a2', 'b2']);
 });
 
 test('a tie across a group cutoff sends every tied entry to a decision phase', () => {

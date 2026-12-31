@@ -46,8 +46,8 @@ h2 { color: var(--prime); font-size: 1.05em; margin-bottom: .6em; }
 .player-score-label, .player-legs-label, .player-remaining-label { text-align: center; }
 .group-results { position: relative; }
 .group-tables { display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; }
-.group-tables .card { flex: 1 0 max(9em, (100% - 3.2em) / 5); max-width: 100%; }
-.group-tables table { width: 100%; border-collapse: collapse; font-size: .75em; table-layout: fixed; }
+.group-tables .card { flex: 0 1 auto; width: max-content; min-width: max(9em, (100% - 3.2em) / 5); max-width: 100%; }
+.group-tables table { width: 100%; border-collapse: collapse; font-size: .75em; }
 .group-tables th, .group-tables td { padding: .45em .2em; text-align: center; }
 .group-tables th:nth-child(1) { width: 2.4em; }
 .group-tables th:nth-child(3), .group-tables th:nth-child(4), .group-tables th:nth-child(5) { width: 2.8em; }
@@ -58,6 +58,15 @@ h2 { color: var(--prime); font-size: 1.05em; margin-bottom: .6em; }
 .group-tables tr.qualified, .group-legend-mark { background: var(--qualified-bg); }
 .group-legend { position: absolute; right: 0; bottom: 0; left: 0; display: flex; justify-content: center; align-items: center; gap: .5em; padding-top: .8em; font-size: .75em; }
 .group-legend-mark { width: 1.6em; height: 1em; flex: 0 0 auto; border-radius: .2em; }
+.highscore-grid { display: grid; height: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: .6em; }
+.highscore-card { display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: .55em .7em; }
+.highscore-card h2 { margin-bottom: .3em; font-size: .9em; }
+.highscore-list { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: hidden; list-style: none; font-size: .7em; }
+.highscore-list li { display: grid; grid-template-columns: 2em minmax(0, 1fr) auto auto; align-items: baseline; gap: .3em; padding: .1em 0; }
+.highscore-rank { color: #64748b; }
+.highscore-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.highscore-count { font-weight: 400; white-space: nowrap; }
+.highscore-value { text-align: right; white-space: nowrap; }
 .bracket { height: 100%; display: flex; gap: .8em; }
 .bracket-round { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-around; gap: .3em; }
 .bracket-match { overflow: hidden; }

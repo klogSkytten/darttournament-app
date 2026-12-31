@@ -1378,7 +1378,7 @@ function renderRulesStep(section) {
       </div>
       ${includeRanking ? `
         <div class="group-scoring">
-          <div class="form-section-header"><div><h3>Wertung der Gruppen</h3><p class="subtle-copy">Kriterien werden in dieser Reihenfolge zum Ermitteln der Platzierung herangezogen.</p></div></div>
+          <div class="form-section-header"><div><h3>Wertung der Gruppen</h3><p class="subtle-copy">Die Gruppenplatzierung richtet sich nach gewonnenen Sets, Legs und Average. Die folgenden Kriterien bestimmen die gruppenübergreifende Wertung.</p></div></div>
           <div class="summary-strip">
             ${[
               'Platzierung',
@@ -1399,7 +1399,7 @@ function renderRulesStep(section) {
             }).join('')}
           </div>
           <div class="alert alert-error group-ranking-error" id="groupRankingError" role="alert" hidden><strong>Fehler:</strong> Kriterien dürfen nur einmal vorkommen und müssen nacheinander definiert sein.</div>
-          <div class="alert alert-info info-banner"><strong>Info:</strong> Führt kein Kriterium zu einer Entscheidung, so gibt es einen direkten Vergleich über ein Entscheidungsleg mit klassischem Bull-Off.</div>
+          <div class="alert alert-info info-banner"><strong>Info:</strong> Bleibt ein Gleichstand um einen Qualifikationsplatz bestehen, entscheiden zusätzliche Spiele.</div>
         </div>
       ` : ''}
     </article>
@@ -2112,7 +2112,7 @@ function renderBroadcastingStep(section) {
     { id: 'broadcastDraw', label: 'Auslosung', description: 'Zeigt die Auslosung.' },
     { id: 'broadcastNextMatches', label: 'Nächste Partien', description: 'Zeigt die Partien, die als nächstes anstehen.' },
     { id: 'broadcastCurrentMatches', label: 'Aktuelle Spiele', description: 'Zeigt den Zwischenstand der Partien, die gerade laufen.' },
-    { id: 'broadcastHighscores', label: 'Highscores', description: 'Wird später verfügbar sein.', disabled: true },
+    { id: 'broadcastHighscores', label: 'Highscores', description: 'Zeigt Spielerstatistiken und die höchsten Scores.' },
     { id: 'broadcastCurrentResults', label: 'Ergebnisse Gruppenphase', description: 'Zeigt die Ergebnisse der Gruppenphase.', disabled: !groupPhaseEnabled },
     { id: 'broadcastPlacementQualification', label: 'Endrunden-Qualifikation', description: 'Wird später verfügbar sein.', disabled: true },
     { id: 'broadcastLuckyLosers', label: 'Ergebnisse Lucky Losers', description: 'Zeigt die Ergebnisse der Lucky Loosers.', disabled: !luckyLosersEnabled },
@@ -2452,7 +2452,7 @@ function renderMatchSchedule(matches) {
     const editable = record
       && state.currentTournamentStatus === 'running'
       && record.phaseStatus === 'in_progress';
-    return `<li class="match-row${record?.status === 'in_progress' ? ' is-running' : ''}" data-match-number="${number}">${editable
+    return `<li class="match-row${record?.status === 'in_progress' ? ' is-running' : ''}${record?.status === 'completed' ? ' is-completed' : ''}" data-match-number="${number}">${editable
       ? `<button class="match-row-action" type="button" data-match-id="${escapeHtml(record.id)}" data-match-number="${number}" aria-label="${matchResultLabel(number, result, record.status)}">${content}</button>`
       : `<div class="match-row-static">${content}</div>`}</li>`;
   }).join('')}</ol>`;
@@ -2488,6 +2488,7 @@ function updateMatchScheduleOrder(records) {
   rows.forEach((row) => {
     const record = records.get(Number(row.dataset.matchNumber));
     row.classList.toggle('is-running', record?.status === 'in_progress');
+    row.classList.toggle('is-completed', record?.status === 'completed');
   });
   const sorted = [...rows].sort((first, second) => {
     const firstNumber = Number(first.dataset.matchNumber);

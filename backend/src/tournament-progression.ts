@@ -39,6 +39,7 @@ export type GroupStanding = {
   legDifference: number;
   points: number;
   darts: number;
+  averageComplete?: boolean;
 };
 
 type QualificationResult = {
@@ -87,8 +88,9 @@ type ProgressionResult = {
 
 type GroupResultMatch = {
   winnerEntryId: string;
-  participants: Array<{ entryId: string; legsWon: number }>;
+  participants: Array<{ entryId: string; setsWon: number; legsWon: number }>;
   playerStats: Record<string, { points: number; darts: number }>;
+  hasStatistics: boolean;
 };
 
 const allowedRankingCriteria = ['Platzierung', 'Siege', 'Leg-Differenz', '3-Dart-Average'];
@@ -192,7 +194,7 @@ export function calculateGroupStandings(
   groups: string[][],
   membersByEntry: Map<string, string[]>,
   matches: GroupResultMatch[],
-  criteria: string[],
+  _criteria: string[],
 ): GroupStanding[][] {
   const standings = groups.map((group, groupIndex) => {
     const rows = group.map((entryId) => ({
@@ -200,9 +202,12 @@ export function calculateGroupStandings(
       groupIndex,
       place: 0,
       wins: 0,
+      setsWon: 0,
+      legsWon: 0,
       legDifference: 0,
       points: 0,
       darts: 0,
+      averageComplete: true,
     }));
     const byId = new Map(rows.map((row) => [row.entryId, row]));
     matches.forEach((match) => {
@@ -213,7 +218,10 @@ export function calculateGroupStandings(
         const opponent = match.participants[1 - index];
         if (!row || !opponent) return;
         if (match.winnerEntryId === row.entryId) row.wins += 1;
+        row.setsWon += participant.setsWon;
+        row.legsWon += participant.legsWon;
         row.legDifference += participant.legsWon - opponent.legsWon;
+        if (!match.hasStatistics) row.averageComplete = false;
         for (const memberId of membersByEntry.get(row.entryId) || []) {
           const stats = match.playerStats[memberId];
           if (stats) {
@@ -224,17 +232,40 @@ export function calculateGroupStandings(
       });
     });
 
-    const groupCriteria = criteria.includes('3-Dart-Average')
-      && rows.some((row) => row.darts === 0)
-      ? criteria.filter((criterion) => criterion !== '3-Dart-Average')
-      : criteria;
-    rows.sort((left, right) => compareGroupStanding(left, right, groupCriteria, false));
-    rows.forEach((row, index) => {
-      row.place = index > 0
-        && compareGroupStanding(row, rows[index - 1], groupCriteria, false) === 0
-        ? rows[index - 1].place
-        : index + 1;
-    });
+    rows.sort((a, b) => b.setsWon - a.setsWon || b.legsWon - a.legsWon);
+    for (let start = 0; start < rows.length;) {
+      let end = start + 1;
+      while (end < rows.length && rows[end].setsWon === rows[start].setsWon
+        && rows[end].legsWon === rows[start].legsWon) end += 1;
+      const tied = rows.slice(start, end);
+      const canCompareAverage = tied.every((row) => row.averageComplete && row.darts > 0);
+      const mini = new Map(tied.map((row) => [row.entryId, { sets: 0, legs: 0 }]));
+      const allMet = tied.every((row, index) => tied.slice(index + 1).every((opponent) =>
+        matches.some((match) => match.participants.some((participant) => participant.entryId === row.entryId)
+          && match.participants.some((participant) => participant.entryId === opponent.entryId))));
+      if (!canCompareAverage && allMet) {
+        for (const match of matches) {
+          if (!match.participants.every((participant) => mini.has(participant.entryId))) continue;
+          for (const participant of match.participants) {
+            const score = mini.get(participant.entryId);
+            if (score) { score.sets += participant.setsWon; score.legs += participant.legsWon; }
+          }
+        }
+      }
+      const compare = (a: typeof rows[number], b: typeof rows[number]) => {
+        if (canCompareAverage) return b.points / b.darts - a.points / a.darts;
+        const left = mini.get(a.entryId)!;
+        const right = mini.get(b.entryId)!;
+        return right.sets - left.sets || right.legs - left.legs;
+      };
+      tied.sort(compare);
+      tied.forEach((row, index) => {
+        row.place = index && compare(row, tied[index - 1]) === 0
+          ? tied[index - 1].place : start + index + 1;
+        rows[start + index] = row;
+      });
+      start = end;
+    }
     return rows;
   });
   return standings;
@@ -292,12 +323,17 @@ export function orderAdditionalQualifiers(
     }
   });
   const remaining = Math.max(0, qualifierCount - directQualifiers.length - directTieSlots);
-  const candidateCriteria = criteria.includes('3-Dart-Average')
-    && candidates.some((row) => row.darts === 0)
-    ? criteria.filter((criterion) => criterion !== '3-Dart-Average')
-    : criteria;
+  const averageIndex = criteria.indexOf('3-Dart-Average');
+  const beforeAverage = averageIndex < 0 ? criteria : criteria.slice(0, averageIndex);
+  const compareCandidates = (left: GroupStanding, right: GroupStanding) => {
+    const difference = compareGroupStanding(left, right, beforeAverage, true);
+    if (difference || averageIndex < 0) return difference;
+    const cohort = candidates.filter((row) => compareGroupStanding(left, row, beforeAverage, true) === 0);
+    if (cohort.some((row) => row.darts === 0 || row.averageComplete === false)) return 0;
+    return compareGroupStanding(left, right, criteria, true);
+  };
   candidates.sort((left, right) =>
-    compareGroupStanding(left, right, candidateCriteria, true)
+    compareCandidates(left, right)
       || left.groupIndex - right.groupIndex
       || left.entryId.localeCompare(right.entryId)
   );
@@ -306,11 +342,12 @@ export function orderAdditionalQualifiers(
   for (let index = 0; index < candidates.length;) {
     let end = index + 1;
     while (end < candidates.length
-      && compareGroupStanding(candidates[index], candidates[end], candidateCriteria, true) === 0) end += 1;
+      && compareCandidates(candidates[index], candidates[end]) === 0) end += 1;
     const tieSize = end - index;
     if (qualifiedAdditional < remaining && qualifiedAdditional + tieSize > remaining) {
       tiedStartIndex = index;
       tiedQualifierIds.push(...candidates.slice(index, end).map((row) => row.entryId));
+      break;
     } else if (qualifiedAdditional + tieSize <= remaining) {
       qualifiedAdditional += tieSize;
     }
@@ -673,7 +710,7 @@ async function loadGroupData(
   }
   const result = await client.query(
     `SELECT tm.id AS match_id, tmr.tournament_entry_id AS winner_entry_id,
-            tmp.tournament_entry_id, ter.legs_won, tem.person_id,
+            tmp.tournament_entry_id, ter.sets_won, ter.legs_won, tem.person_id,
             tmgs.snapshot
      FROM tournament_matches tm
      JOIN tournament_match_participants tmp ON tmp.match_id = tm.id
@@ -689,8 +726,9 @@ async function loadGroupData(
   );
   const matchesById = new Map<string, {
     winnerEntryId: string;
-    participants: Array<{ entryId: string; legsWon: number }>;
+    participants: Array<{ entryId: string; setsWon: number; legsWon: number }>;
     playerStats: Record<string, { points: number; darts: number }>;
+    hasStatistics: boolean;
   }>();
   for (const row of result.rows) {
     const matchId = row.match_id as string;
@@ -699,16 +737,23 @@ async function loadGroupData(
         winnerEntryId: row.winner_entry_id as string,
         participants: [],
         playerStats: {},
+        hasStatistics: Boolean(row.snapshot)
+          && (row.snapshot as Record<string, unknown>).winnerEntryId === row.winner_entry_id,
       });
     }
     const match = matchesById.get(matchId);
     if (!match) continue;
     const entryId = row.tournament_entry_id as string;
+    const snapshot = row.snapshot as Record<string, unknown> | null;
+    const snapshotSets = snapshot?.setsWon as Record<string, number> | undefined;
+    const snapshotLegs = snapshot?.legsWon as Record<string, number> | undefined;
+    if (!snapshotSets || !snapshotLegs
+      || Number(snapshotSets[entryId]) !== Number(row.sets_won || 0)
+      || Number(snapshotLegs[entryId]) !== Number(row.legs_won || 0)) match.hasStatistics = false;
     if (!match.participants.some((participant) => participant.entryId === entryId)) {
-      match.participants.push({ entryId, legsWon: Number(row.legs_won || 0) });
+      match.participants.push({ entryId, setsWon: Number(row.sets_won || 0), legsWon: Number(row.legs_won || 0) });
     }
     if (row.person_id) {
-      const snapshot = row.snapshot as Record<string, unknown> | null;
       const playerStats = snapshot?.playerStats as Record<string, unknown> | undefined;
       const stats = playerStats?.[row.person_id as string] as Record<string, unknown> | undefined;
       if (stats) {

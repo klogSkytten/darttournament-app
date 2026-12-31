@@ -8,6 +8,7 @@ import {
   parseDarts,
   replayGame,
 } from './game-engine.js';
+import { refreshMatchStatistics } from './match-statistics.js';
 import type {
   ComputedVisit,
   GameDart,
@@ -616,6 +617,7 @@ clientGameRouter.post('/api/client/matches/:matchId/complete', async (req, res) 
        WHERE match_id = $1`,
       [match.id, winnerEntryId, JSON.stringify(replay.snapshot)],
     );
+    await refreshMatchStatistics(transaction, match.id);
     await advanceTournament(transaction, match.tournament_id);
     return { winnerEntryId, alreadyCompleted: false };
   });

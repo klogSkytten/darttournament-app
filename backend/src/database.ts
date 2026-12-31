@@ -413,6 +413,13 @@ export async function bootstrapDatabase(pool: Pool = database): Promise<void> {
           ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS tournament_match_statistics (
+        match_id UUID PRIMARY KEY REFERENCES tournament_matches(id) ON DELETE CASCADE,
+        source_revision INTEGER NOT NULL,
+        version INTEGER NOT NULL,
+        statistics JSONB NOT NULL CHECK (jsonb_typeof(statistics) = 'object')
+      );
+
       CREATE TABLE IF NOT EXISTS tournament_board_clients (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         tournament_id UUID NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,

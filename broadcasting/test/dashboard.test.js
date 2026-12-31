@@ -74,10 +74,10 @@ test('group tables add won legs from completed group matches', () => {
   context.input = fixture();
   context.input.matches.matches = [
     { phaseType: 'group', status: 'completed', winnerEntryId: 'a', participants: [
-      { tournamentEntryId: 'a', legsWon: 2 }, { tournamentEntryId: 'b', legsWon: 1 },
+      { tournamentEntryId: 'a', setsWon: 1, legsWon: 2 }, { tournamentEntryId: 'b', setsWon: 0, legsWon: 1 },
     ] },
     { phaseType: 'group', status: 'completed', winnerEntryId: 'b', participants: [
-      { tournamentEntryId: 'a', legsWon: 1 }, { tournamentEntryId: 'b', legsWon: 3 },
+      { tournamentEntryId: 'a', setsWon: 0, legsWon: 1 }, { tournamentEntryId: 'b', setsWon: 1, legsWon: 3 },
     ] },
     { phaseType: 'group', status: 'in_progress', participants: [
       { tournamentEntryId: 'a', legsWon: 5 }, { tournamentEntryId: 'b', legsWon: 0 },
@@ -107,7 +107,7 @@ test('group tables show shared places only for the first entry, including across
   const html = vm.runInContext("renderSlide({kind: 'groups', batchIndex: 0, rowPage: 0}, input)", context);
   const placements = Array.from(html.matchAll(/<tr class="[^"]*">\s*<td>(\d*)<\/td><td>([^<]+)<\/td>/g),
     (match) => [match[2], match[1]]);
-  assert.deepEqual(placements, [['a', '1'], ['c', '2'], ['d', ''], ['e', ''], ['b', '5']]);
+  assert.deepEqual(placements, [['a', '1'], ['b', '2'], ['c', ''], ['d', ''], ['e', '']]);
 
   context.input.tournament.draw.groups = [['a', 'b', 'c', 'd', 'e', 'f']];
   context.input.matches.matches = [];
@@ -202,7 +202,7 @@ test('group results remain visible when a tournament has no final round or lucky
   assert.equal(vm.runInContext("slidePages(input).some(slide => slide.kind === 'groups')", context), false);
 });
 
-test('missing averages do not decide places when later criteria exist', () => {
+test('won legs decide group places even when averages are missing', () => {
   const context = dashboard();
   context.input = fixture();
   context.input.matches.phases[0].settings.groupRanking = ['3-Dart-Average', 'Siege'];
@@ -211,7 +211,131 @@ test('missing averages do not decide places when later criteria exist', () => {
     participants: [{ tournamentEntryId: 'a', legsWon: 2 }, { tournamentEntryId: 'b', legsWon: 0 }],
     snapshot: { playerStats: { a: { points: 90, darts: 3 } } }
   }];
-  assert.equal(vm.runInContext("groupStandings(input)[0].map(row => row.place).join(',')", context), '1,1');
+  assert.equal(vm.runInContext("groupStandings(input)[0].map(row => row.place).join(',')", context), '1,2');
+});
+
+test('missing match averages use the direct comparison and display a dash', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.tournament.draw.groups = [['a', 'b', 'c']];
+  const match = (winner, first, second, firstSets, secondSets, firstLegs, secondLegs) => ({
+    phaseType: 'group', status: 'completed', winnerEntryId: winner,
+    participants: [
+      { tournamentEntryId: first, setsWon: firstSets, legsWon: firstLegs },
+      { tournamentEntryId: second, setsWon: secondSets, legsWon: secondLegs },
+    ],
+  });
+  context.input.matches.matches = [
+    match('a', 'a', 'b', 1, 0, 2, 1),
+    match('c', 'a', 'c', 0, 1, 1, 2),
+    match('b', 'b', 'c', 1, 0, 2, 0),
+  ];
+  assert.equal(vm.runInContext("groupStandings(input)[0].map(row => row.id + row.place).join(',')", context), 'a1,b2,c3');
+  const html = vm.runInContext("renderSlide({kind:'groups', batchIndex:0}, input)", context);
+  assert.match(html, /<td>a<\/td><td>2<\/td><td>1<\/td>\s*<td>3<\/td><td>–<\/td>/);
+});
+
+test('one highscore slide begins after the first completed game and hides empty categories', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.tournament.broadcast_options.broadcastHighscores = true;
+  context.input.highscores = {
+    players: Array.from({ length: 12 }, (_, index) => ({
+      name: `Player ${index}`, average: 50 + index, first9Average: 60 + index,
+      checkoutRate: 20 + index, bouncers: 0,
+    })),
+    scores: [{ name: 'Ada', score: 180, count: 2 }],
+    checkoutScores: [{ name: 'Ada', score: 121, count: 1 }],
+  };
+  context.input.matches.matches = [{ status: 'in_progress' }];
+  assert.equal(vm.runInContext("slidePages(input).filter(item => item.kind === 'highscores').length", context), 0);
+  context.input.matches.matches[0].status = 'completed';
+  assert.equal(vm.runInContext("slidePages(input).filter(item => item.kind === 'highscores').length", context), 1);
+  const html = vm.runInContext("renderSlide({kind:'highscores'}, input)", context);
+  assert.equal((html.match(/class="card highscore-card"/g) || []).length, 5);
+  assert.doesNotMatch(html, /<h2>Bouncer<\/h2>/);
+  const sections = Array.from(html.matchAll(/<section class="card highscore-card"><h2>(.*?)<\/h2>([\s\S]*?)<\/section>/g));
+  const average = sections.find((section) => section[1] === 'Average')[2];
+  assert.equal((average.match(/<li>/g) || []).length, 10);
+  assert.ok(average.indexOf('Player 11') < average.indexOf('Player 10'));
+  assert.doesNotMatch(average, /Player 0</);
+  assert.match(sections.find((section) => section[1] === 'Score')[2],
+    /<span class="highscore-count">2\*<\/span><strong class="highscore-value">180<\/strong>/);
+  context.input.highscores.players[0].bouncers = 1;
+  assert.match(vm.runInContext("renderSlide({kind:'highscores'}, input)", context), /<h2>Bouncer<\/h2>/);
+  context.input.highscores = { players: [], scores: [], checkoutScores: [] };
+  const empty = vm.runInContext("renderSlide({kind:'highscores'}, input)", context);
+  assert.match(empty, /Noch keine aufgezeichneten Ergebnisse vorhanden/);
+  assert.doesNotMatch(empty, /class="card highscore-card"/);
+});
+
+test('highscore places are shared for equal displayed values and repeated scores show their count', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.highscores = {
+    players: [
+      { name: 'Ada', average: 75.004, first9Average: null, checkoutRate: 37.5, bouncers: 3 },
+      { name: 'Bea', average: 75.003, first9Average: null, checkoutRate: 30, bouncers: 2 },
+      { name: 'Cleo', average: 70, first9Average: null, checkoutRate: 30, bouncers: 2 },
+      { name: 'Dan', average: 60, first9Average: null, checkoutRate: 20, bouncers: 1 },
+    ],
+    scores: [
+      { name: 'Ada', score: 180, count: 3 }, { name: 'Bea', score: 180, count: 2 },
+      { name: 'Cleo', score: 180, count: 2 }, { name: 'Dan', score: 180, count: 1 },
+      { name: 'Ada', score: 140, count: 1 },
+    ],
+    checkoutScores: [
+      { name: 'Ada', score: 121, count: 3 }, { name: 'Bea', score: 121, count: 2 },
+      { name: 'Cleo', score: 121, count: 2 }, { name: 'Dan', score: 121, count: 1 },
+    ],
+  };
+  const html = vm.runInContext("renderSlide({kind:'highscores'}, input)", context);
+  const sections = Array.from(html.matchAll(/<section class="card highscore-card"><h2>(.*?)<\/h2>([\s\S]*?)<\/section>/g));
+  const rows = (title) => Array.from(sections.find((section) => section[1] === title)[2]
+    .matchAll(/<li><span class="highscore-rank">(\d*\.?)<\/span><span class="highscore-name">(.*?)<\/span><span class="highscore-count">(.*?)<\/span><strong class="highscore-value">(.*?)<\/strong><\/li>/g),
+  (match) => match.slice(1));
+  assert.deepEqual(rows('Average').slice(0, 3), [['1.', 'Ada', '', '75.00'], ['', 'Bea', '', '75.00'], ['3.', 'Cleo', '', '70.00']]);
+  assert.deepEqual(rows('Bouncer'), [['1.', 'Ada', '', '3'], ['2.', 'Bea', '', '2'], ['', 'Cleo', '', '2'], ['4.', 'Dan', '', '1']]);
+  assert.deepEqual(rows('Checkout').slice(0, 3), [['1.', 'Ada', '', '37.50 %'], ['2.', 'Bea', '', '30.00 %'], ['', 'Cleo', '', '30.00 %']]);
+  assert.deepEqual(rows('Score'), [
+    ['1.', 'Ada', '3*', '180'], ['2.', 'Bea', '2*', '180'], ['', 'Cleo', '2*', '180'],
+    ['4.', 'Dan', '', '180'], ['5.', 'Ada', '', '140'],
+  ]);
+  assert.deepEqual(rows('Checkout-Score'), [
+    ['1.', 'Ada', '3*', '121'], ['2.', 'Bea', '2*', '121'],
+    ['', 'Cleo', '2*', '121'], ['4.', 'Dan', '', '121'],
+  ]);
+});
+
+test('highscore lists retain only complete rows and recalculate on resize', () => {
+  let bottom = 65;
+  const list = {
+    items: [],
+    getBoundingClientRect: () => ({ bottom }),
+    replaceChildren() { this.items = []; },
+    append(item) { this.items.push(item); },
+  };
+  const rows = Array.from({ length: 4 }, () => ({
+    cloneNode() {
+      return {
+        getBoundingClientRect() { return { bottom: 10 + (list.items.indexOf(this) + 1) * 20 }; },
+        remove() { list.items.splice(list.items.indexOf(this), 1); },
+      };
+    },
+  }));
+  const card = { querySelector: (selector) => selector === '.highscore-list' ? list : { content: { children: rows } } };
+  const grid = { querySelectorAll: () => [card] };
+  const page = { innerHTML: '', querySelector: (selector) => selector === '.highscore-grid' ? grid : null };
+  const handlers = {};
+  const context = dashboard(page, handlers);
+  vm.runInContext('fitHighscores()', context);
+  assert.equal(list.items.length, 2);
+  bottom = 90;
+  handlers.resize();
+  assert.equal(list.items.length, 4);
+  bottom = 29;
+  handlers.resize();
+  assert.equal(list.items.length, 0);
 });
 
 test('next matches use one slide and exclude running and completed matches', () => {

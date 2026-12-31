@@ -79,7 +79,7 @@ async function createApp() {
   return { context, responses, requests, elements, selectors, documentHandlers };
 }
 
-test('broadcast options are restored per tournament and unavailable slides are disabled', async () => {
+test('broadcast options are restored per tournament and highscores can be enabled', async () => {
   const { context, responses } = await createApp();
   responses['/api/tournaments'] = [
     { id: 'one', name: 'One', status: 'open', broadcast_options: { broadcastNextMatches: false } },
@@ -92,7 +92,7 @@ test('broadcast options are restored per tournament and unavailable slides are d
   assert.equal(vm.runInContext('state.configuration.broadcastNextMatches', context), undefined);
   assert.equal(vm.runInContext('state.configuration.broadcastCurrentMatches', context), false);
   const markup = vm.runInContext("renderBroadcastingStep({id: 9, title: 'Broadcasting'})", context);
-  assert.match(markup, /id="broadcastHighscores"[^>]* disabled>/);
+  assert.doesNotMatch(markup, /id="broadcastHighscores"[^>]* disabled>/);
   assert.match(markup, /id="broadcastPlacementQualification"[^>]* disabled>/);
 });
 
@@ -359,7 +359,8 @@ test('schedule sorts completed matches last and marks running matches', async ()
   const rows = [...markup.matchAll(/<li class="([^"]*)" data-match-number="([^"]+)"/g)];
   assert.deepEqual(rows.map((row) => row[2]), ['02', '03', '01', '04']);
   assert.equal(rows[0][1], 'match-row is-running');
-  assert.ok(rows.slice(1).every((row) => row[1] === 'match-row'));
+  assert.equal(rows[1][1], 'match-row');
+  assert.ok(rows.slice(2).every((row) => row[1] === 'match-row is-completed'));
   assert.match(markup, /Ergebnis von Spiel 02 bearbeiten · läuft/);
 });
 
@@ -369,7 +370,8 @@ test('refresh updates highlighting and order without recreating rows or losing f
   const rows = ['01', '02', '03'].map((number) => ({
     dataset: { matchNumber: number },
     running: false,
-    classList: { toggle(_name, enabled) { rowFor(number).running = enabled; } }
+    completed: false,
+    classList: { toggle(name, enabled) { rowFor(number)[name === 'is-running' ? 'running' : 'completed'] = enabled; } }
   }));
   const rowFor = (number) => rows.find((row) => row.dataset.matchNumber === number);
   const focus = { focus() { context.document.activeElement = focus; } };
@@ -400,6 +402,7 @@ test('refresh updates highlighting and order without recreating rows or losing f
   await vm.runInContext('refreshTournamentMatches()', context);
   assert.deepEqual(table.children.map((row) => row.dataset.matchNumber), ['02', '03', '01']);
   assert.equal(rows[1].running, true);
+  assert.equal(rows[0].completed, true);
   assert.equal(context.document.activeElement, focus);
   const dialog = { open: true };
   elements.matchResultDialog = dialog;

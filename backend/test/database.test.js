@@ -47,6 +47,7 @@ test('database bootstrap is repeatable and enforces core relationships', {
         'tournament_match_game_states',
         'tournament_match_participants',
         'tournament_match_results',
+        'tournament_match_statistics',
         'tournament_match_visits',
         'tournament_matches',
         'tournament_phase_entries',

@@ -87,12 +87,6 @@ function compareRows(a, b, criteria, includePlacement) {
   return 0;
 }
 
-function availableCriteria(criteria, rows) {
-  const averageIndex = criteria.indexOf('3-Dart-Average');
-  return averageIndex >= 0 && rows.some((row) => row.darts === 0)
-    ? criteria.slice(0, averageIndex) : criteria;
-}
-
 function groupStandings(current) {
   const draw = current.tournament.draw;
   const groups = draw?.groups || [];
@@ -102,7 +96,8 @@ function groupStandings(current) {
   const rows = groups.map((group, groupIndex) => {
     const groupRows = group.map((id) => ({
       id, entry: entries.get(id), groupIndex, played: 0, wins: 0,
-      legsWon: 0, legDifference: 0, points: 0, darts: 0, place: 0, qualified: false
+      setsWon: 0, legsWon: 0, legDifference: 0, points: 0, darts: 0,
+      averageComplete: true, place: 0, qualified: false
     }));
     const byId = new Map(groupRows.map((row) => [row.id, row]));
     for (const match of current.matches.matches) {
@@ -115,18 +110,52 @@ function groupStandings(current) {
         const stats = statsFor(row.entry || {}, match);
         row.played += 1;
         if (match.winnerEntryId === row.id) row.wins += 1;
+        row.setsWon += Number(participant.setsWon || 0);
         row.legsWon += Number(participant.legsWon);
         row.legDifference += Number(participant.legsWon) - Number(opponent.legsWon);
         row.points += stats.points;
         row.darts += stats.darts;
+        if (!match.snapshot || match.snapshot.winnerEntryId !== match.winnerEntryId
+          || participants.some((item) => Number(match.snapshot.setsWon?.[item.tournamentEntryId]) !== Number(item.setsWon)
+            || Number(match.snapshot.legsWon?.[item.tournamentEntryId]) !== Number(item.legsWon))) {
+          row.averageComplete = false;
+        }
       });
     }
-    const groupCriteria = availableCriteria(criteria, groupRows);
-    groupRows.sort((a, b) => compareRows(a, b, groupCriteria, false));
-    groupRows.forEach((row, index) => {
-      row.place = index && compareRows(row, groupRows[index - 1], groupCriteria, false) === 0
-        ? groupRows[index - 1].place : index + 1;
-    });
+    groupRows.sort((a, b) => b.setsWon - a.setsWon || b.legsWon - a.legsWon);
+    for (let start = 0; start < groupRows.length;) {
+      let end = start + 1;
+      while (end < groupRows.length && groupRows[end].setsWon === groupRows[start].setsWon
+        && groupRows[end].legsWon === groupRows[start].legsWon) end += 1;
+      const tied = groupRows.slice(start, end);
+      const canCompareAverage = tied.every((row) => row.averageComplete && row.darts > 0);
+      const mini = new Map(tied.map((row) => [row.id, { sets: 0, legs: 0 }]));
+      const allMet = tied.every((row, index) => tied.slice(index + 1).every((opponent) =>
+        current.matches.matches.some((match) => match.phaseType === 'group' && match.status === 'completed'
+          && match.participants?.some((participant) => participant.tournamentEntryId === row.id)
+          && match.participants?.some((participant) => participant.tournamentEntryId === opponent.id))));
+      if (!canCompareAverage && allMet) {
+        for (const match of current.matches.matches) {
+          if (match.phaseType !== 'group' || match.status !== 'completed'
+            || match.participants?.length !== 2
+            || !match.participants.every((participant) => mini.has(participant.tournamentEntryId))) continue;
+          for (const participant of match.participants) {
+            const score = mini.get(participant.tournamentEntryId);
+            score.sets += Number(participant.setsWon || 0);
+            score.legs += Number(participant.legsWon || 0);
+          }
+        }
+      }
+      const compare = (a, b) => canCompareAverage ? b.points / b.darts - a.points / a.darts
+        : mini.get(b.id).sets - mini.get(a.id).sets || mini.get(b.id).legs - mini.get(a.id).legs;
+      tied.sort(compare);
+      tied.forEach((row, index) => {
+        row.place = index && compare(row, tied[index - 1]) === 0
+          ? tied[index - 1].place : start + index + 1;
+        groupRows[start + index] = row;
+      });
+      start = end;
+    }
     return groupRows;
   });
 
@@ -143,12 +172,19 @@ function groupStandings(current) {
       else if (index >= direct || row.place <= direct) candidates.push(row);
     });
   });
-  const candidateCriteria = availableCriteria(criteria, candidates);
-  candidates.sort((a, b) => compareRows(a, b, candidateCriteria, true));
+  const averageIndex = criteria.indexOf('3-Dart-Average');
+  const beforeAverage = averageIndex < 0 ? criteria : criteria.slice(0, averageIndex);
+  const compareCandidates = (a, b) => {
+    const difference = compareRows(a, b, beforeAverage, true);
+    if (difference || averageIndex < 0) return difference;
+    const cohort = candidates.filter((row) => compareRows(a, row, beforeAverage, true) === 0);
+    return cohort.some((row) => !row.averageComplete || !row.darts) ? 0 : compareRows(a, b, criteria, true);
+  };
+  candidates.sort(compareCandidates);
   const remaining = qualifiers - used;
   candidates.forEach((row, index) => {
     let end = index + 1;
-    while (end < candidates.length && compareRows(row, candidates[end], candidateCriteria, true) === 0) end += 1;
+    while (end < candidates.length && compareCandidates(row, candidates[end]) === 0) end += 1;
     if (end <= remaining) row.qualified = true;
   });
   return rows;
@@ -217,6 +253,10 @@ function slidePages(current) {
   const running = matches.matches.filter((match) => match.status === 'in_progress');
   if (enabled('broadcastNextMatches')) add('next', 1);
   if (enabled('broadcastCurrentMatches')) add('current', chunks(running, 10).length);
+  if (options.broadcastHighscores === true
+    && matches.matches.some((match) => match.status === 'completed')) {
+    add('highscores', 1);
+  }
   if (config.groupPhaseEnabled && !eliminationStarted(current) && enabled('broadcastCurrentResults')) {
     const groups = groupStandings(current);
     const groupBatches = chunks(groups, 5);
@@ -297,6 +337,39 @@ function renderSlide(slide, current) {
   if (!slide || !current) return '';
   const { tournament, entries, matches } = current;
   const index = slide.index || 0;
+  if (slide.kind === 'highscores') {
+    const players = current.highscores?.players || [];
+    const ranking = (key, positiveOnly = false) => players
+      .filter((player) => player[key] != null && Number.isFinite(player[key])
+        && (!positiveOnly || player[key] > 0))
+      .slice().sort((a, b) => b[key] - a[key] || a.name.localeCompare(b.name))
+      .slice(0, 10).map((player) => ({ name: player.name, score: player[key] }));
+    const categories = [
+      { title: 'Average', entries: ranking('average'), format: (score) => score.toFixed(2) },
+      { title: 'First-9-Average', entries: ranking('first9Average'), format: (score) => score.toFixed(2) },
+      { title: 'Score', entries: (current.highscores?.scores || []).slice(0, 10), format: (score) => score },
+      { title: 'Checkout', entries: ranking('checkoutRate'), format: (score) => `${score.toFixed(2)} %` },
+      { title: 'Checkout-Score', entries: (current.highscores?.checkoutScores || []).slice(0, 10), format: (score) => score },
+      { title: 'Bouncer', entries: ranking('bouncers', true), format: (score) => score },
+    ].filter((category) => category.entries.length);
+    return `${header('Highscores', current)}<div class="content highscore-content">
+      ${categories.length ? `<div class="highscore-grid">${categories.map((category) => {
+        let place = 0;
+        let previous;
+        let previousCount;
+        const rows = category.entries.map((entry, index) => {
+          const value = category.format(entry.score);
+          const tied = index > 0 && value === previous && entry.count === previousCount;
+          if (!tied) place = index + 1;
+          previous = value;
+          previousCount = entry.count;
+          const count = entry.count > 1 ? `${entry.count}*` : '';
+          return `<li><span class="highscore-rank">${tied ? '' : `${place}.`}</span><span class="highscore-name">${escapeHtml(entry.name)}</span><span class="highscore-count">${escapeHtml(count)}</span><strong class="highscore-value">${escapeHtml(value)}</strong></li>`;
+        }).join('');
+        return `<section class="card highscore-card"><h2>${category.title}</h2><ol class="highscore-list"></ol>
+          <template>${rows}</template></section>`;
+      }).join('')}</div>` : '<p class="empty">Noch keine aufgezeichneten Ergebnisse vorhanden.</p>'}</div>`;
+  }
   if (slide.kind === 'welcome') {
     return `<section class="welcome"><img src="/logo-wordmark.svg" alt="Dart Tournament">
       <div><p>Willkommen zu</p><h1>${escapeHtml(tournament.name)}</h1></div>
@@ -368,8 +441,8 @@ function renderSlide(slide, current) {
       ${groups.map((group, offset) => `<article class="card"><h2>Gruppe ${groupLabel(slide.batchIndex * 5 + offset)}</h2>
         <table><thead><tr><th aria-label="Platzierung"></th><th aria-label="Name"></th><th>M</th><th>S</th><th>L</th><th>Ø</th></tr></thead>
         <tbody>${(chunks(group, 5)[rowPage] || []).map((row, rowIndex) => `<tr class="${row.qualified ? 'qualified' : ''}">
-          <td>${group[rowPage * 5 + rowIndex - 1]?.place === row.place ? '' : row.place}</td><td>${escapeHtml(entryName(row.entry))}</td><td>${row.played}</td><td>${row.wins}</td>
-          <td>${row.legsWon}</td><td>${average(row.points, row.darts)}</td></tr>`).join('')}</tbody></table></article>`).join('')}
+          <td>${group[rowPage * 5 + rowIndex - 1]?.place === row.place ? '' : row.place}</td><td>${escapeHtml(entryName(row.entry))}</td><td>${row.played}</td><td>${row.setsWon}</td>
+          <td>${row.legsWon}</td><td>${row.averageComplete ? average(row.points, row.darts) : '–'}</td></tr>`).join('')}</tbody></table></article>`).join('')}
       </div><div class="group-legend"><span class="group-legend-mark" aria-hidden="true"></span>
       <span>für Endrunde qualifiziert</span></div></div>`;
   }
@@ -423,10 +496,30 @@ function fitNextMatches() {
   }
 }
 
+function fitHighscores() {
+  const grid = page.querySelector('.highscore-grid');
+  if (!grid) return;
+  for (const card of grid.querySelectorAll('.highscore-card')) {
+    const list = card.querySelector('.highscore-list');
+    const rows = card.querySelector('template').content.children;
+    list.replaceChildren();
+    const bottom = list.getBoundingClientRect().bottom;
+    for (const row of rows) {
+      const item = row.cloneNode(true);
+      list.append(item);
+      if (item.getBoundingClientRect().bottom > bottom) {
+        item.remove();
+        break;
+      }
+    }
+  }
+}
+
 function fitSlides() {
   fitGrid('.current-games');
   fitGrid('.group-tables');
   fitNextMatches();
+  fitHighscores();
 }
 
 function removeGroupSlidesAfterEliminationStarts() {
@@ -464,11 +557,15 @@ async function refresh() {
       return;
     }
     const tournament = active.data;
-    const [entries, matches] = await Promise.all([
+    const [entries, matches, highscores] = await Promise.all([
       request(`/api/tournaments/${encodeURIComponent(tournament.id)}/entries`),
-      request(`/api/tournaments/${encodeURIComponent(tournament.id)}/matches?broadcast=1`)
+      request(`/api/tournaments/${encodeURIComponent(tournament.id)}/matches?broadcast=1`),
+      tournament.broadcast_options?.broadcastHighscores === true
+        || sequence.some((slide) => slide.kind === 'highscores')
+        ? request(`/api/tournaments/${encodeURIComponent(tournament.id)}/highscores`)
+        : Promise.resolve({ data: null })
     ]);
-    data = { tournament, entries: entries.data, matches: matches.data, settings: settings.data };
+    data = { tournament, entries: entries.data, matches: matches.data, highscores: highscores.data, settings: settings.data };
     const nextPhase = `${tournament.id}:${tournament.status}:${tournament.broadcast_draw_opened}`;
     if (phaseKey !== nextPhase) {
       phaseKey = nextPhase;
