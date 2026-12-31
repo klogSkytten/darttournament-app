@@ -50,6 +50,163 @@ test('pre-start pages change at draw activation and running selection is gated b
   assert.equal(vm.runInContext("slidePages(input).some((page) => page.kind === 'final')", context), false);
 });
 
+test('winner presentation requires a finished tournament and completed final and respects its option', () => {
+  const context = dashboard();
+  context.input = fixture();
+  const match = {
+    phaseType: 'knockout', phaseName: 'Endrunde · Finale', label: 'Finale',
+    status: 'in_progress', winnerEntryId: 'a', participants: [],
+  };
+  context.input.matches.matches.push(match);
+  const hasWinner = () => vm.runInContext("slidePages(input).some(page => page.kind === 'winner')", context);
+  assert.equal(hasWinner(), false);
+  match.status = 'completed';
+  assert.equal(hasWinner(), false);
+  context.input.tournament.status = 'finished';
+  assert.equal(hasWinner(), true);
+  context.input.tournament.broadcast_options.broadcastWinnerPresentation = false;
+  assert.equal(hasWinner(), false);
+  delete context.input.tournament.broadcast_options.broadcastWinnerPresentation;
+  match.phaseType = 'lucky_losers';
+  assert.equal(hasWinner(), false);
+  match.phaseType = 'knockout';
+  context.input.matches.phases.push({ name: match.phaseName, settings: { qualificationTieBreak: {} } });
+  assert.equal(hasWinner(), false);
+  context.input.matches.phases.pop();
+  match.winnerEntryId = 'unknown';
+  assert.equal(hasWinner(), false);
+});
+
+test('completed end-round final limits slides and only includes lucky losers if played', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.tournament.broadcast_options.broadcastHighscores = true;
+  const final = {
+    matchNumber: 10, phaseType: 'knockout', phaseName: 'Endrunde · Finale',
+    label: 'Finale', status: 'in_progress', winnerEntryId: 'a', participants: [],
+  };
+  const lucky = { matchNumber: 8, phaseType: 'lucky_losers', status: 'scheduled', participants: [] };
+  context.input.matches.matches = [
+    { matchNumber: 1, phaseType: 'group', status: 'completed', participants: [] }, final, lucky,
+  ];
+  const kinds = () => vm.runInContext("slidePages(input).map(page => page.kind).join(',')", context);
+  assert.equal(kinds(), 'next,current,highscores,lucky,final');
+  final.status = 'completed';
+  assert.equal(kinds(), 'highscores,final');
+  context.input.tournament.status = 'finished';
+  assert.equal(kinds(), 'highscores,final,winner');
+  lucky.status = 'completed';
+  assert.equal(kinds(), 'highscores,lucky,final,winner');
+  lucky.status = 'in_progress';
+  assert.equal(kinds(), 'highscores,lucky,final,winner');
+  context.input.tournament.broadcast_options.broadcastLuckyLosers = false;
+  context.input.tournament.broadcast_options.broadcastHighscores = false;
+  context.input.tournament.broadcast_options.broadcastPlacementRound = false;
+  context.input.tournament.broadcast_options.broadcastWinnerPresentation = false;
+  assert.equal(kinds(), '');
+  context.input.matches.phases.push({ name: final.phaseName, settings: { qualificationTieBreak: {} } });
+  assert.equal(kinds(), 'next,current');
+});
+
+test('finished final removes obsolete slides from the current cycle immediately', async () => {
+  const context = dashboard();
+  await new Promise(setImmediate);
+  context.input = fixture();
+  context.input.settings = { broadcasting: { slideDurationSeconds: 10 } };
+  context.input.tournament.broadcast_options.broadcastHighscores = true;
+  context.input.matches.matches = [
+    { matchNumber: 1, phaseType: 'group', status: 'completed', participants: [] },
+    { matchNumber: 10, phaseType: 'knockout', label: 'Finale', status: 'completed', participants: [] },
+    { matchNumber: 11, phaseType: 'lucky_losers', status: 'scheduled', participants: [] },
+  ];
+  context.fetch = async (url) => ({
+    ok: true,
+    json: async () => ({
+      data: url === '/api/broadcast/tournament' ? context.input.tournament
+        : url === '/api/settings' ? context.input.settings
+          : url.endsWith('/entries') ? context.input.entries
+            : url.endsWith('/highscores') ? { players: [], scores: [], checkoutScores: [] } : context.input.matches,
+    }),
+  });
+  vm.runInContext(`
+    data = input; phaseKey = 't:running:undefined';
+    sequence = [{ kind: 'next' }, { kind: 'current' }, { kind: 'highscores' }, { kind: 'lucky' }, { kind: 'final' }];
+    position = 1; nextSlideAt = 0;
+  `, context);
+  await vm.runInContext('refresh()', context);
+  assert.equal(vm.runInContext("sequence.map(slide => slide.kind).join(',')", context), 'highscores,final');
+  assert.equal(vm.runInContext('sequence[position].kind', context), 'highscores');
+  assert.ok(vm.runInContext('nextSlideAt', context) > Date.now());
+});
+
+test('winner presentation combines team statistics and handles names and missing values', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.tournament.status = 'finished';
+  context.input.matches.matches = [{
+    phaseType: 'knockout', label: 'Finale', status: 'completed', winnerEntryId: 'a',
+  }];
+  const winner = context.input.entries[0];
+  winner.person_id = 'a';
+  winner.person_first_name = 'Alex';
+  winner.person_last_name = 'Müller';
+  context.input.highscores = { players: [
+    { personId: 'a', points: 400, darts: 18, highestScore: 140, checkoutAttempts: 4, checkouts: 1 },
+    { personId: 'b', points: 200, darts: 12, highestScore: 180, checkoutAttempts: 1, checkouts: 1 },
+    { personId: 'c', points: 999, darts: 3, highestScore: 170, checkoutAttempts: 1, checkouts: 1 },
+  ] };
+  let html = vm.runInContext("renderSlide({kind:'winner'}, input)", context);
+  assert.match(html, /<h1>Alex<\/h1>/);
+  assert.match(html, /66\.67/);
+  assert.match(html, /140/);
+  assert.match(html, /25\.00 %/);
+  assert.doesNotMatch(html, /<header/);
+  winner.person_nickname = '<Ace>';
+  assert.match(vm.runInContext("renderSlide({kind:'winner'}, input)", context), /&lt;Ace&gt;/);
+  winner.person_nickname = null;
+  context.input.entries[1].person_first_name = 'alex';
+  assert.match(vm.runInContext("renderSlide({kind:'winner'}, input)", context), /<h1>Alex Müller<\/h1>/);
+  winner.team_name = 'Die Gewinner';
+  winner.members.push({ person_id: 'b' });
+  html = vm.runInContext("renderSlide({kind:'winner'}, input)", context);
+  assert.match(html, /<h1>Die Gewinner<\/h1>/);
+  assert.match(html, /60\.00/);
+  assert.match(html, /180/);
+  assert.match(html, /40\.00 %/);
+  context.input.highscores.players = [];
+  html = vm.runInContext("renderSlide({kind:'winner'}, input)", context);
+  assert.equal((html.match(/<strong>–<\/strong>/g) || []).length, 3);
+});
+
+test('winner statistics load even when the highscore slide is disabled', async () => {
+  const context = dashboard();
+  await new Promise(setImmediate);
+  context.input = fixture();
+  context.input.tournament.status = 'finished';
+  context.input.matches.matches = [{
+    phaseType: 'knockout', label: 'Finale', status: 'completed', winnerEntryId: 'a',
+  }];
+  context.input.settings = { broadcasting: { slideDurationSeconds: 10 } };
+  const requests = [];
+  context.fetch = async (url) => {
+    requests.push(url);
+    return { ok: true, json: async () => ({
+      data: url === '/api/broadcast/tournament' ? context.input.tournament
+        : url === '/api/settings' ? context.input.settings
+          : url.endsWith('/entries') ? context.input.entries
+            : url.endsWith('/highscores') ? { players: [] } : context.input.matches,
+    }) };
+  };
+  await vm.runInContext('refresh()', context);
+  assert.ok(requests.some((url) => url.endsWith('/highscores')));
+  assert.equal(vm.runInContext("sequence.some(slide => slide.kind === 'winner')", context), true);
+  context.input.tournament.broadcast_options.broadcastWinnerPresentation = false;
+  vm.runInContext('sequence = [];', context);
+  requests.length = 0;
+  await vm.runInContext('refresh()', context);
+  assert.equal(requests.some((url) => url.endsWith('/highscores')), false);
+});
+
 test('group qualification uses cross-group criteria without inventing results for ties', () => {
   const context = dashboard();
   context.input = fixture();
@@ -786,6 +943,25 @@ test('display routes render the persistent footer with the broadcasting package 
       assert.match(html, /<\/main>\s*<footer class="bottombar">/);
       assert.ok(html.includes(`<span class="footer-version">v${version}</span>`));
       assert.doesNotMatch(html, /__APP_VERSION__/);
+    }
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('winner icons are served locally with a filled trophy', async () => {
+  const app = require('../src/index');
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise((resolve) => server.once('listening', resolve));
+    const base = `http://127.0.0.1:${server.address().port}/display/icons`;
+    for (const name of ['trophy-filled', 'arrow-up', 'crosshair']) {
+      const response = await fetch(`${base}/${name}.svg`);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type'), /image\/svg\+xml/);
+      const svg = await response.text();
+      assert.match(svg, /<svg/);
+      if (name === 'trophy-filled') assert.match(svg, /fill="currentColor"/);
     }
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

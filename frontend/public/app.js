@@ -2116,7 +2116,8 @@ function renderBroadcastingStep(section) {
     { id: 'broadcastCurrentResults', label: 'Ergebnisse Gruppenphase', description: 'Zeigt die Ergebnisse der Gruppenphase.', disabled: !groupPhaseEnabled },
     { id: 'broadcastPlacementQualification', label: 'Endrunden-Qualifikation', description: 'Wird später verfügbar sein.', disabled: true },
     { id: 'broadcastLuckyLosers', label: 'Ergebnisse Lucky Losers', description: 'Zeigt die Ergebnisse der Lucky Loosers.', disabled: !luckyLosersEnabled },
-    { id: 'broadcastPlacementRound', label: 'Ergebnisse Endrunde', description: 'Zeigt die Ergebnisse der Endrunde.', disabled: !placementPhaseEnabled }
+    { id: 'broadcastPlacementRound', label: 'Ergebnisse Endrunde', description: 'Zeigt die Ergebnisse der Endrunde.', disabled: !placementPhaseEnabled },
+    { id: 'broadcastWinnerPresentation', label: 'Siegerpräsentation', description: 'Zeigt den Turniersieger mit seinen Statistiken.' }
   ];
   return `${stepHeading(section)}
     <article class="surface-inset form-section broadcast-settings-card">

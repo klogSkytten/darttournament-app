@@ -220,6 +220,59 @@ function finalMatchStartedWithNoUpcoming(current) {
       .some((match) => !existingNumbers.has(match.number)));
 }
 
+function completedEndRoundFinal(current) {
+  const tieBreakPhases = new Set(current.matches.phases
+    .filter((phase) => phase.settings?.qualificationTieBreak).map((phase) => phase.name));
+  return current.matches.matches.find((match) => match.phaseType === 'knockout'
+    && match.label === 'Finale' && match.status === 'completed'
+    && !tieBreakPhases.has(match.phaseName));
+}
+
+function tournamentWinner(current) {
+  if (current.tournament.status !== 'finished') return null;
+  const final = completedEndRoundFinal(current);
+  return current.entries.find((entry) => entry.id === final?.winnerEntryId) || null;
+}
+
+function allowedAfterFinal(slide, current) {
+  if (!completedEndRoundFinal(current)) return true;
+  if (slide.kind === 'lucky') {
+    return current.matches.matches.some((match) => match.phaseType === 'lucky_losers'
+      && ['in_progress', 'completed'].includes(match.status));
+  }
+  return ['highscores', 'final', 'winner'].includes(slide.kind);
+}
+
+function winnerName(entry, entries) {
+  if (entry.team_name) return entry.team_name;
+  if (entry.person_nickname?.trim()) return entry.person_nickname.trim();
+  const first = entry.person_first_name?.trim();
+  if (!first) return [entry.person_first_name, entry.person_last_name].filter(Boolean).join(' ') || 'Teilnehmer';
+  const duplicate = entries.some((other) => other.id !== entry.id && !other.team_name
+    && !other.person_nickname?.trim()
+    && other.person_first_name?.trim().toLocaleLowerCase('de-DE') === first.toLocaleLowerCase('de-DE'));
+  return duplicate ? [first, entry.person_last_name].filter(Boolean).join(' ') : first;
+}
+
+function winnerStatistics(entry, highscores) {
+  const ids = new Set((entry.members || []).map((member) => member.person_id));
+  if (entry.person_id) ids.add(entry.person_id);
+  const players = (highscores?.players || []).filter((player) => ids.has(player.personId));
+  const totals = players.reduce((result, player) => {
+    result.points += player.points;
+    result.darts += player.darts;
+    result.checkouts += player.checkouts;
+    result.checkoutAttempts += player.checkoutAttempts;
+    if (player.highestScore !== null) result.highestScore = Math.max(result.highestScore ?? 0, player.highestScore);
+    return result;
+  }, { points: 0, darts: 0, checkouts: 0, checkoutAttempts: 0, highestScore: null });
+  return {
+    average: totals.darts ? (3 * totals.points / totals.darts).toFixed(2) : '–',
+    highestScore: totals.highestScore ?? '–',
+    checkout: totals.checkoutAttempts ? `${(100 * totals.checkouts / totals.checkoutAttempts).toFixed(2)} %` : '–',
+  };
+}
+
 function drawGroupPages(tournament) {
   const groups = tournament.draw?.groups || (tournament.broadcast_draw_preview?.groupPhaseEnabled
     ? Array.from({ length: tournament.broadcast_draw_preview.groupCount }, () => [])
@@ -290,7 +343,8 @@ function slidePages(current) {
       add('final', bracketPageCount((slots || []).length));
     }
   }
-  return pages;
+  if (enabled('broadcastWinnerPresentation') && tournamentWinner(current)) add('winner', 1);
+  return pages.filter((slide) => allowedAfterFinal(slide, current));
 }
 
 function badges(entries) {
@@ -366,6 +420,20 @@ function renderSlide(slide, current) {
   if (!slide || !current) return '';
   const { tournament, entries, matches } = current;
   const index = slide.index || 0;
+  if (slide.kind === 'winner') {
+    const winner = tournamentWinner(current);
+    if (!winner) return '';
+    const stats = winnerStatistics(winner, current.highscores);
+    return `<section class="winner-presentation">
+      <span class="winner-trophy" role="img" aria-label="Pokal"></span>
+      <h1>${escapeHtml(winnerName(winner, entries))}</h1>
+      <div class="winner-stats">
+        <div aria-label="Average"><span class="winner-average-icon" aria-hidden="true">Ø</span><strong>${escapeHtml(stats.average)}</strong></div>
+        <div aria-label="Höchster Wurf"><span class="winner-stat-icon winner-score-icon" aria-hidden="true"></span><strong>${escapeHtml(stats.highestScore)}</strong></div>
+        <div aria-label="Checkout-Quote"><span class="winner-stat-icon winner-checkout-icon" aria-hidden="true"></span><strong>${escapeHtml(stats.checkout)}</strong></div>
+      </div>
+    </section>`;
+  }
   if (slide.kind === 'highscores') {
     const players = current.highscores?.players || [];
     const ranking = (key, positiveOnly = false) => players
@@ -554,7 +622,8 @@ function fitSlides() {
 function removeUnavailableSlides() {
   const removeGroups = eliminationStarted(data);
   const removeNext = finalMatchStartedWithNoUpcoming(data);
-  const shouldRemove = (slide) => (removeGroups && slide.kind === 'groups') || (removeNext && slide.kind === 'next');
+  const shouldRemove = (slide) => !allowedAfterFinal(slide, data)
+    || (removeGroups && slide.kind === 'groups') || (removeNext && slide.kind === 'next');
   if (!sequence.some(shouldRemove)) return;
   const currentRemoved = shouldRemove(sequence[position]);
   position -= sequence.slice(0, position).filter(shouldRemove).length;
@@ -589,14 +658,17 @@ async function refresh() {
       return;
     }
     const tournament = active.data;
-    const [entries, matches, highscores] = await Promise.all([
+    const [entries, matches] = await Promise.all([
       request(`/api/tournaments/${encodeURIComponent(tournament.id)}/entries`),
       request(`/api/tournaments/${encodeURIComponent(tournament.id)}/matches?broadcast=1`),
-      tournament.broadcast_options?.broadcastHighscores === true
-        || sequence.some((slide) => slide.kind === 'highscores')
-        ? request(`/api/tournaments/${encodeURIComponent(tournament.id)}/highscores`)
-        : Promise.resolve({ data: null })
     ]);
+    const needsWinnerStats = (tournament.broadcast_options?.broadcastWinnerPresentation !== false
+      || sequence.some((slide) => slide.kind === 'winner'))
+      && tournamentWinner({ tournament, entries: entries.data, matches: matches.data });
+    const highscores = tournament.broadcast_options?.broadcastHighscores === true
+      || sequence.some((slide) => slide.kind === 'highscores') || needsWinnerStats
+      ? await request(`/api/tournaments/${encodeURIComponent(tournament.id)}/highscores`)
+      : { data: null };
     data = { tournament, entries: entries.data, matches: matches.data, highscores: highscores.data, settings: settings.data };
     const nextPhase = `${tournament.id}:${tournament.status}:${tournament.broadcast_draw_opened}`;
     if (phaseKey !== nextPhase) {

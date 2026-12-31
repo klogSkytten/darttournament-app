@@ -9,6 +9,9 @@ const displays = new Map();
 const timeoutMs = 20000;
 const publicDirectory = path.join(__dirname, '..', 'public');
 const indexTemplate = fs.readFileSync(path.join(publicDirectory, 'index.html'), 'utf8');
+const iconsDirectory = path.join(path.dirname(require.resolve('lucide-static/package.json')), 'icons');
+const trophyIcon = fs.readFileSync(path.join(iconsDirectory, 'trophy.svg'), 'utf8')
+  .replace('fill="none"', 'fill="currentColor"');
 
 app.use(express.json({ limit: '1kb' }));
 
@@ -33,6 +36,14 @@ app.post('/display/heartbeat', (req, res) => {
 
 app.get(['/display', '/display/index.html'], (_req, res) => {
   res.type('html').send(indexTemplate.replaceAll('__APP_VERSION__', appVersion));
+});
+
+app.get('/display/icons/trophy-filled.svg', (_req, res) => {
+  res.type('svg').send(trophyIcon);
+});
+
+app.get(['/display/icons/arrow-up.svg', '/display/icons/crosshair.svg'], (req, res) => {
+  res.sendFile(path.join(iconsDirectory, path.basename(req.path)));
 });
 
 app.use('/display', express.static(publicDirectory, {

@@ -77,12 +77,14 @@ test('active client tournament is persistent, unique, and protected during play'
     assert.equal((await request('/api/client/tournament', 'GET')).data.id, first.id);
     const broadcastPath = `/api/tournaments/${first.id}/broadcast`;
     assert.equal((await request(broadcastPath, 'PATCH', { option: 'broadcastNextMatches', enabled: false })).status, 200);
+    assert.equal((await request(broadcastPath, 'PATCH', { option: 'broadcastWinnerPresentation', enabled: false })).status, 200);
     assert.equal((await request(broadcastPath, 'PATCH', { option: 'unknown', enabled: true })).status, 400);
     assert.equal((await request(broadcastPath, 'PATCH', {
       drawOpened: true, preview: { groupPhaseEnabled: true, groupCount: 3 },
     })).status, 200);
     const broadcast = (await request('/api/broadcast/tournament', 'GET')).data;
     assert.equal(broadcast.broadcast_options.broadcastNextMatches, false);
+    assert.equal(broadcast.broadcast_options.broadcastWinnerPresentation, false);
     assert.equal(broadcast.broadcast_draw_opened, true);
     assert.deepEqual(broadcast.broadcast_draw_preview, { groupPhaseEnabled: true, groupCount: 3 });
 
@@ -163,6 +165,7 @@ test('active client tournament is persistent, unique, and protected during play'
     await startBackend();
     const restoredBroadcast = (await request('/api/broadcast/tournament', 'GET')).data;
     assert.equal(restoredBroadcast.broadcast_options.broadcastNextMatches, false);
+    assert.equal(restoredBroadcast.broadcast_options.broadcastWinnerPresentation, false);
     assert.equal(restoredBroadcast.broadcast_draw_opened, true);
     assert.equal((await session(firstCookie)).body.data.boardNumber, firstBoard);
     assert.equal((await request(boardPath, 'PUT', { count: 1 })).code, 'BOARD_IN_USE');

@@ -94,6 +94,8 @@ test('broadcast options are restored per tournament and highscores can be enable
   const markup = vm.runInContext("renderBroadcastingStep({id: 9, title: 'Broadcasting'})", context);
   assert.doesNotMatch(markup, /id="broadcastHighscores"[^>]* disabled>/);
   assert.match(markup, /id="broadcastPlacementQualification"[^>]* disabled>/);
+  assert.match(markup, /Siegerpräsentation/);
+  assert.match(markup, /id="broadcastWinnerPresentation"[^>]* checked>/);
 });
 
 test('opening the draw notifies broadcasting only for the active tournament', async () => {

@@ -473,7 +473,7 @@ app.get('/api/broadcast/tournament', async (_req, res) => {
 const broadcastOptionNames = new Set([
   'broadcastWelcomeMessage', 'broadcastDraw', 'broadcastNextMatches',
   'broadcastCurrentMatches', 'broadcastHighscores', 'broadcastCurrentResults', 'broadcastLuckyLosers',
-  'broadcastPlacementRound',
+  'broadcastPlacementRound', 'broadcastWinnerPresentation',
 ]);
 
 app.patch('/api/tournaments/:id/broadcast', async (req, res) => {
