@@ -473,6 +473,27 @@ test('opening an unstarted tournament activates it for clients', async () => {
   assert.equal(activation.options.method, 'PUT');
 });
 
+test('creating a tournament locks the button and continues to the clients step', async () => {
+  const { context, responses, requests, elements } = await createApp();
+  const handlers = {};
+  const button = { disabled: false };
+  elements.tournamentForm = {
+    addEventListener(event, callback) { handlers[event] = callback; },
+    querySelector: () => button
+  };
+  context.FormData = class { get(name) { return name === 'name' ? 'New' : ''; } };
+  responses['/api/tournaments'] = { id: 'new', name: 'New', status: 'open' };
+  responses['/api/tournaments/new/client-activation'] = { activated: true };
+  vm.runInContext('setActiveView(3)', context);
+  // loadData expects the list again once the tournament has been created.
+  const submit = handlers.submit({ preventDefault() {}, currentTarget: elements.tournamentForm });
+  assert.equal(button.disabled, true);
+  responses['/api/tournaments'] = [{ id: 'new', name: 'New', status: 'open' }];
+  await submit;
+  assert.ok(requests.some((request) => request.url === '/api/tournaments/new/client-activation'));
+  assert.equal(vm.runInContext('state.currentStep', context), 8);
+});
+
 test('the dashboard is told which tournament is open until the tab closes', async () => {
   const { context, requests, windowHandlers } = await createApp();
   vm.runInContext(`state.tournaments = [{ id: 'done', name: 'Done', status: 'finished' }]`, context);

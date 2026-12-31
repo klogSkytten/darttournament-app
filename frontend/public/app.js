@@ -1076,7 +1076,7 @@ function renderBasicsStep(section) {
             <button class="logo-upload-control" type="button" disabled>Logo ändern</button>
           </div>
         </div>
-        <div class="tournament-actions"><div class="form-actions"><button class="button button-primary" type="submit">${submitLabel}</button></div></div>
+        <div class="tournament-actions"><div class="form-actions"><button class="button button-primary" type="submit"${state.currentTournamentId ? ' disabled' : ''}>${submitLabel}</button></div></div>
       </form>
     </div>`;
 }
@@ -3197,6 +3197,8 @@ function bindStepActions() {
   updatePersonAvatar();
 
   const tournamentForm = document.getElementById('tournamentForm');
+  const tournamentSubmit = tournamentForm?.querySelector('button[type="submit"]');
+  tournamentForm?.addEventListener('input', () => { tournamentSubmit.disabled = false; });
   tournamentForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -3207,6 +3209,7 @@ function bindStepActions() {
       status: 'open'
     };
     const isEditing = Boolean(state.currentTournamentId);
+    tournamentSubmit.disabled = true;
 
     try {
       const result = await apiRequest(
@@ -3236,17 +3239,20 @@ function bindStepActions() {
       if (!isEditing) {
         try {
           const activation = await activateClientTournament(tournament.id);
+          setActiveView(8);
           if (!activation.activated && activation.reason === 'running_tournament') {
             showNotice('Turnier angelegt. Ein anderes Turnier bleibt für die Clients aktiv.', 'warning');
             return;
           }
         } catch (error) {
+          setActiveView(8);
           showNotice(`Turnier angelegt, aber nicht für Clients aktiviert: ${error.message}`, 'error');
           return;
         }
       }
       showNotice(isEditing ? 'Änderungen wurden gespeichert.' : 'Turnier wurde angelegt.', 'success');
     } catch (error) {
+      tournamentSubmit.disabled = false;
       showNotice(error.message, 'error');
     }
   });
