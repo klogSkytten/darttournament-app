@@ -1,0 +1,28 @@
+# Test system override: dev images, updated automatically by WUD.
+# Activate with COMPOSE_FILE=compose.yml:compose.testing.yml in .env.
+# Point the WUD dockercompose trigger at THIS file. WUD only finds a service if
+# its image is written out literally, so do not use variables here.
+services:
+  frontend:
+    image: klogskytten/darttournament-frontend:dev
+    labels:
+      - wud.watch.digest=true
+      - wud.trigger.include=dockercompose.local
+
+  client:
+    image: klogskytten/darttournament-client:dev
+    labels:
+      - wud.watch.digest=true
+      - wud.trigger.include=dockercompose.local
+
+  backend:
+    image: klogskytten/darttournament-backend:dev
+    labels:
+      - wud.watch.digest=true
+      - wud.trigger.include=dockercompose.local
+
+  broadcasting:
+    image: klogskytten/darttournament-broadcasting:dev
+    labels:
+      - wud.watch.digest=true
+      - wud.trigger.include=dockercompose.local

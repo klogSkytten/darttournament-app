@@ -7,76 +7,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  validate-migrations:
-    runs-on: ubuntu-24.04
-
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_DB: darttournament
-          POSTGRES_USER: dartuser
-          POSTGRES_PASSWORD: change-me
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U dartuser -d darttournament"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v5
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 24
-
-      - name: Install backend dependencies
-        run: npm install
-        working-directory: backend
-
-      - name: Apply migrations
-        run: npm run db:migrate
-        working-directory: backend
-        env:
-          DATABASE_URL: postgresql://dartuser:change-me@localhost:5432/darttournament
-
-      - name: Roll back latest migration
-        run: npm run db:rollback
-        working-directory: backend
-        env:
-          DATABASE_URL: postgresql://dartuser:change-me@localhost:5432/darttournament
-
-      - name: Reapply migrations
-        run: npm run db:migrate
-        working-directory: backend
-        env:
-          DATABASE_URL: postgresql://dartuser:change-me@localhost:5432/darttournament
-
-      - name: Test active tournament integration
-        run: npm run build && node --test test/client-tournament.test.js
-        working-directory: backend
-        env:
-          TEST_DATABASE_URL: postgresql://dartuser:change-me@localhost:5432/darttournament
-
-      - name: Test frontend
-        run: npm test
-        working-directory: frontend
-
-      - name: Install client dependencies
-        run: npm install
-        working-directory: client
-
-      - name: Test client service
-        run: npm test
-        working-directory: client
-
   build-and-push:
     runs-on: ubuntu-24.04
-    needs: validate-migrations
 
     steps:
       - name: Check out repository

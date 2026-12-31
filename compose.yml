@@ -14,34 +14,30 @@ services:
     restart: unless-stopped
 
   frontend:
-    image: klogskytten/darttournament-frontend:dev
+    image: klogskytten/darttournament-frontend:${IMAGE_TAG:-latest}
     labels:
       - traefik.enable=true
       - traefik.http.routers.frontend.rule=PathPrefix(`/`)
       - traefik.http.routers.frontend.entrypoints=web
       - traefik.http.services.frontend.loadbalancer.server.port=80
-      - wud.watch.digest=true
-      - wud.trigger.include=dockercompose.local
     networks:
       - proxy
     restart: unless-stopped
 
   client:
-    image: klogskytten/darttournament-client:dev
+    image: klogskytten/darttournament-client:${IMAGE_TAG:-latest}
     labels:
       - traefik.enable=true
       - traefik.http.routers.client.rule=Path(`/client`) || PathPrefix(`/client/`)
       - traefik.http.routers.client.entrypoints=web
       - traefik.http.routers.client.priority=100
       - traefik.http.services.client.loadbalancer.server.port=80
-      - wud.watch.digest=true
-      - wud.trigger.include=dockercompose.local
     networks:
       - proxy
     restart: unless-stopped
 
   backend:
-    image: klogskytten/darttournament-backend:dev
+    image: klogskytten/darttournament-backend:${IMAGE_TAG:-latest}
     labels:
       - traefik.enable=true
       - traefik.http.routers.backend.rule=PathPrefix(`/api`)
@@ -49,8 +45,6 @@ services:
       - traefik.http.routers.backend.priority=100
       - traefik.http.services.backend.loadbalancer.server.port=8080
       - traefik.docker.network=darttournament-proxy
-      - wud.watch.digest=true
-      - wud.trigger.include=dockercompose.local
     environment:
       DATABASE_URL: ${DATABASE_URL}
       NODE_ENV: ${NODE_ENV:-production}
@@ -63,15 +57,13 @@ services:
     restart: unless-stopped
 
   broadcasting:
-    image: klogskytten/darttournament-broadcasting:dev
+    image: klogskytten/darttournament-broadcasting:${IMAGE_TAG:-latest}
     labels:
       - traefik.enable=true
       - traefik.http.routers.broadcasting.rule=PathPrefix(`/display`)
       - traefik.http.routers.broadcasting.entrypoints=web
       - traefik.http.routers.broadcasting.priority=100
       - traefik.http.services.broadcasting.loadbalancer.server.port=80
-      - wud.watch.digest=true
-      - wud.trigger.include=dockercompose.local
     networks:
       - proxy
     restart: unless-stopped

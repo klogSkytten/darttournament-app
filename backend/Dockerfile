@@ -3,7 +3,7 @@ FROM node:24-alpine
 WORKDIR /app
 
 COPY backend/package*.json ./backend/
-RUN cd ./backend && npm install
+RUN cd ./backend && npm ci
 
 COPY backend ./backend
 COPY database/migrations/schema/ /app/database/migrations/schema/

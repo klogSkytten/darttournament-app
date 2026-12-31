@@ -1,0 +1,69 @@
+name: Tests
+
+on:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: darttournament
+          POSTGRES_USER: dartuser
+          POSTGRES_PASSWORD: change-me
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dartuser -d darttournament"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://dartuser:change-me@localhost:5432/darttournament
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Install backend dependencies
+        run: npm ci
+        working-directory: backend
+
+      - name: Apply migrations
+        run: npm run db:migrate
+        working-directory: backend
+
+      - name: Roll back latest migration
+        run: npm run db:rollback
+        working-directory: backend
+
+      - name: Reapply migrations
+        run: npm run db:migrate
+        working-directory: backend
+
+      - name: Test backend
+        run: npm test
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgresql://dartuser:change-me@localhost:5432/darttournament
+
+      - name: Test frontend
+        run: npm ci && npm test
+        working-directory: frontend
+
+      - name: Test broadcasting
+        run: npm ci && npm test
+        working-directory: broadcasting
+
+      - name: Test client service
+        run: npm ci && npm test
+        working-directory: client
