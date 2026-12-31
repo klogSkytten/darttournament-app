@@ -4,6 +4,7 @@
   background: #f8fafc;
   --prime: #12355b;
   --sec: #d4af37;
+  --qualified-bg: rgb(212 175 55 / 22%);
   --footer-height: clamp(32px, 4vh, 72px);
 }
 * { box-sizing: border-box; }
@@ -43,11 +44,20 @@ h2 { color: var(--prime); font-size: 1.05em; margin-bottom: .6em; }
 .player-legs, .player-remaining { color: #475569; font-size: 1em; }
 .player-average, .player-score-label, .player-legs-label, .player-remaining-label { color: #64748b; font-size: .7em; }
 .player-score-label, .player-legs-label, .player-remaining-label { text-align: center; }
-.group-tables table { width: 100%; border-collapse: collapse; font-size: .8em; table-layout: fixed; }
+.group-results { position: relative; }
+.group-tables { display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; }
+.group-tables .card { flex: 1 0 max(9em, (100% - 3.2em) / 5); max-width: 100%; }
+.group-tables table { width: 100%; border-collapse: collapse; font-size: .75em; table-layout: fixed; }
 .group-tables th, .group-tables td { padding: .45em .2em; text-align: center; }
-.group-tables th:nth-child(2), .group-tables td:nth-child(2) { width: 45%; text-align: left; }
+.group-tables th:nth-child(1) { width: 2.4em; }
+.group-tables th:nth-child(3), .group-tables th:nth-child(4), .group-tables th:nth-child(5) { width: 2.8em; }
+.group-tables th:nth-child(6) { width: 4.3em; }
+.group-tables th:nth-child(2), .group-tables td:nth-child(2) { text-align: left; }
+.group-tables td:nth-child(2), .group-tables td:nth-child(4) { font-weight: 700; }
 .group-tables th { color: #64748b; }
-.group-tables tr.qualified { background: rgb(212 175 55 / 22%); }
+.group-tables tr.qualified, .group-legend-mark { background: var(--qualified-bg); }
+.group-legend { position: absolute; right: 0; bottom: 0; left: 0; display: flex; justify-content: center; align-items: center; gap: .5em; padding-top: .8em; font-size: .75em; }
+.group-legend-mark { width: 1.6em; height: 1em; flex: 0 0 auto; border-radius: .2em; }
 .bracket { height: 100%; display: flex; gap: .8em; }
 .bracket-round { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-around; gap: .3em; }
 .bracket-match { overflow: hidden; }

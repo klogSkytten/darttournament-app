@@ -69,6 +69,104 @@ test('group qualification uses cross-group criteria without inventing results fo
   assert.equal(vm.runInContext("groupStandings(input).flat().filter(row => row.qualified).map(row => row.id).sort().join(',')", context), 'a,c,e');
 });
 
+test('group tables add won legs from completed group matches', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.matches.matches = [
+    { phaseType: 'group', status: 'completed', winnerEntryId: 'a', participants: [
+      { tournamentEntryId: 'a', legsWon: 2 }, { tournamentEntryId: 'b', legsWon: 1 },
+    ] },
+    { phaseType: 'group', status: 'completed', winnerEntryId: 'b', participants: [
+      { tournamentEntryId: 'a', legsWon: 1 }, { tournamentEntryId: 'b', legsWon: 3 },
+    ] },
+    { phaseType: 'group', status: 'in_progress', participants: [
+      { tournamentEntryId: 'a', legsWon: 5 }, { tournamentEntryId: 'b', legsWon: 0 },
+    ] },
+    { phaseType: 'knockout', status: 'completed', participants: [
+      { tournamentEntryId: 'a', legsWon: 8 }, { tournamentEntryId: 'b', legsWon: 0 },
+    ] },
+  ];
+  assert.equal(vm.runInContext("groupStandings(input)[0].find(row => row.id === 'a').legsWon", context), 3);
+  assert.equal(vm.runInContext("groupStandings(input)[0].find(row => row.id === 'b').legsWon", context), 4);
+  assert.equal(vm.runInContext("groupStandings(input)[1].find(row => row.id === 'c').legsWon", context), 0);
+  const html = vm.runInContext("renderSlide({kind: 'groups', batchIndex: 0, rowPage: 0}, input)", context);
+  assert.match(html, /<th aria-label="Platzierung"><\/th><th aria-label="Name"><\/th><th>M<\/th><th>S<\/th><th>L<\/th><th>Ø<\/th>/);
+  assert.match(html, /class="group-legend-mark"[^>]*><\/span>\s*<span>für Endrunde qualifiziert<\/span>/);
+  assert.match(html, /<td>a<\/td><td>2<\/td><td>1<\/td>\s*<td>3<\/td>/);
+  assert.match(html, /<td>b<\/td><td>2<\/td><td>1<\/td>\s*<td>4<\/td>/);
+});
+
+test('group tables show shared places only for the first entry, including across pages', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.tournament.draw.groups = [['a', 'b', 'c', 'd', 'e']];
+  context.input.matches.matches = [{
+    phaseType: 'group', status: 'completed', winnerEntryId: 'a',
+    participants: [{ tournamentEntryId: 'a', legsWon: 2 }, { tournamentEntryId: 'b', legsWon: 0 }],
+  }];
+  const html = vm.runInContext("renderSlide({kind: 'groups', batchIndex: 0, rowPage: 0}, input)", context);
+  const placements = Array.from(html.matchAll(/<tr class="[^"]*">\s*<td>(\d*)<\/td><td>([^<]+)<\/td>/g),
+    (match) => [match[2], match[1]]);
+  assert.deepEqual(placements, [['a', '1'], ['c', '2'], ['d', ''], ['e', ''], ['b', '5']]);
+
+  context.input.tournament.draw.groups = [['a', 'b', 'c', 'd', 'e', 'f']];
+  context.input.matches.matches = [];
+  const firstPage = vm.runInContext("renderSlide({kind: 'groups', batchIndex: 0, rowPage: 0}, input)", context);
+  const secondPage = vm.runInContext("renderSlide({kind: 'groups', batchIndex: 0, rowPage: 1}, input)", context);
+  assert.match(firstPage, /<td>1<\/td><td>a<\/td>/);
+  assert.match(secondPage, /<td><\/td><td>f<\/td>/);
+});
+
+test('group slides stop when the group phase is completed', async () => {
+  const context = dashboard();
+  await new Promise(setImmediate);
+  context.input = fixture();
+  context.input.settings = { broadcasting: { slideDurationSeconds: 10 } };
+  context.input.matches.phases[0].status = 'in_progress';
+  context.input.matches.matches = [{
+    phaseType: 'group', status: 'completed', winnerEntryId: 'a',
+    participants: [{ tournamentEntryId: 'a', legsWon: 2 }, { tournamentEntryId: 'b', legsWon: 0 }],
+  }];
+  assert.equal(vm.runInContext("slidePages(input).some(slide => slide.kind === 'groups')", context), true);
+  context.input.matches.phases[0].status = 'completed';
+  assert.equal(vm.runInContext("slidePages(input).some(slide => slide.kind === 'groups')", context), false);
+
+  context.fetch = async (url) => ({
+    ok: true,
+    json: async () => ({
+      data: url === '/api/broadcast/tournament' ? context.input.tournament
+        : url === '/api/settings' ? context.input.settings
+          : url.endsWith('/entries') ? context.input.entries : context.input.matches,
+    }),
+  });
+  context.input.tournament.broadcast_options.broadcastCurrentMatches = false;
+  vm.runInContext(`
+    data = input; phaseKey = 't:running:undefined';
+    sequence = [{ kind: 'next' }, { kind: 'groups' }, { kind: 'groups' }, { kind: 'current' }];
+    position = 0; nextSlideAt = 123;
+  `, context);
+  await vm.runInContext('refresh()', context);
+  assert.equal(vm.runInContext("sequence.map(slide => slide.kind).join(',')", context), 'next,current');
+  assert.equal(vm.runInContext('sequence[position].kind', context), 'next');
+  assert.equal(vm.runInContext('nextSlideAt', context), 123);
+
+  vm.runInContext(`
+    sequence = [{ kind: 'next' }, { kind: 'groups' }, { kind: 'groups' }, { kind: 'current' }];
+    position = 1; nextSlideAt = 0;
+  `, context);
+  await vm.runInContext('refresh()', context);
+  assert.equal(vm.runInContext('sequence[position].kind', context), 'current');
+  assert.ok(vm.runInContext('nextSlideAt', context) > Date.now());
+
+  context.input.tournament.broadcast_options = {
+    broadcastNextMatches: false, broadcastCurrentMatches: false,
+    broadcastLuckyLosers: false, broadcastPlacementRound: false,
+  };
+  vm.runInContext("sequence = [{ kind: 'groups' }]; position = 0;", context);
+  await vm.runInContext('refresh()', context);
+  assert.equal(vm.runInContext('sequence.length', context), 0);
+});
+
 test('missing averages do not decide places when later criteria exist', () => {
   const context = dashboard();
   context.input = fixture();
@@ -213,6 +311,50 @@ test('active game cards fit the available height and are recalculated on resize'
   assert.ok(grid.getBoundingClientRect().height <= 350);
 });
 
+test('group cards fit the available height and are recalculated on resize', () => {
+  let bottom = 250;
+  let maxWidth = 100;
+  const grid = {
+    style: { fontSize: '' },
+    getBoundingClientRect() {
+      return { top: 50, height: 300 * (this.style.fontSize ? parseFloat(this.style.fontSize) / 100 : 1) };
+    },
+    querySelectorAll() {
+      return [{
+        clientWidth: maxWidth,
+        get scrollWidth() {
+          return 120 * (grid.style.fontSize ? parseFloat(grid.style.fontSize) / 100 : 1);
+        },
+      }];
+    },
+    parentElement: { getBoundingClientRect: () => ({ bottom: bottom + 50 }) },
+  };
+  const legend = { getBoundingClientRect: () => ({ top: bottom }) };
+  const page = {
+    innerHTML: '',
+    querySelector(selector) {
+      if (selector === '.group-tables') return grid;
+      if (selector === '.group-legend') return legend;
+      return null;
+    },
+  };
+  const handlers = {};
+  const context = dashboard(page, handlers);
+  context.input = fixture();
+  vm.runInContext("data = input; sequence = [{ kind: 'groups', batchIndex: 0, rowPage: 0 }]; render();", context);
+  assert.ok(Math.abs(parseFloat(grid.style.fontSize) - 200 / 300 * 100) < 0.01);
+  assert.ok(grid.getBoundingClientRect().height <= 200);
+  bottom = 180;
+  handlers.load();
+  assert.ok(grid.getBoundingClientRect().height <= 130);
+  bottom = 400;
+  handlers.resize();
+  assert.ok(Math.abs(parseFloat(grid.style.fontSize) - 100 / 120 * 100) < 0.01);
+  maxWidth = 150;
+  handlers.resize();
+  assert.equal(grid.style.fontSize, '');
+});
+
 test('slide selection changes at the next cycle, not during the current one', () => {
   const context = dashboard();
   context.input = fixture();
@@ -246,6 +388,16 @@ test('group tables paginate without dropping entries when space is reserved for 
   const lastPage = vm.runInContext("renderSlide({kind: 'groups', batchIndex: 0, rowPage: 1}, input)", context);
   assert.match(lastPage, /<td>f<\/td>/);
   assert.doesNotMatch(lastPage, /<td>a<\/td>/);
+
+  context.input.entries.push({ id: 'g', person_first_name: 'g', members: [{ person_id: 'g' }] });
+  context.input.tournament.draw.groups = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => [id]);
+  assert.equal(vm.runInContext("slidePages(input).filter(slide => slide.kind === 'groups').length", context), 2);
+  const firstBatch = vm.runInContext("renderSlide({kind: 'groups', batchIndex: 0, rowPage: 0}, input)", context);
+  const secondBatch = vm.runInContext("renderSlide({kind: 'groups', batchIndex: 1, rowPage: 0}, input)", context);
+  assert.equal((firstBatch.match(/<article class="card">/g) || []).length, 5);
+  assert.match(secondBatch, /Gruppe F/);
+  assert.match(secondBatch, /Gruppe G/);
+  assert.equal((secondBatch.match(/<article class="card">/g) || []).length, 2);
 });
 
 test('display routes render the persistent footer with the broadcasting package version', async () => {

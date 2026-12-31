@@ -102,7 +102,7 @@ function groupStandings(current) {
   const rows = groups.map((group, groupIndex) => {
     const groupRows = group.map((id) => ({
       id, entry: entries.get(id), groupIndex, played: 0, wins: 0,
-      legDifference: 0, points: 0, darts: 0, place: 0, qualified: false
+      legsWon: 0, legDifference: 0, points: 0, darts: 0, place: 0, qualified: false
     }));
     const byId = new Map(groupRows.map((row) => [row.id, row]));
     for (const match of current.matches.matches) {
@@ -115,6 +115,7 @@ function groupStandings(current) {
         const stats = statsFor(row.entry || {}, match);
         row.played += 1;
         if (match.winnerEntryId === row.id) row.wins += 1;
+        row.legsWon += Number(participant.legsWon);
         row.legDifference += Number(participant.legsWon) - Number(opponent.legsWon);
         row.points += stats.points;
         row.darts += stats.darts;
@@ -157,6 +158,10 @@ function groupsComplete(current) {
   if (!current.tournament.draw?.configuration.groupPhaseEnabled) return true;
   const matches = current.matches.matches.filter((match) => match.phaseType === 'group');
   return matches.length > 0 && matches.every((match) => match.status === 'completed');
+}
+
+function groupPhaseComplete(current) {
+  return current.matches.phases.some((phase) => phase.phase_type === 'group' && phase.status === 'completed');
 }
 
 function drawGroupPages(tournament) {
@@ -206,7 +211,7 @@ function slidePages(current) {
   const running = matches.matches.filter((match) => match.status === 'in_progress');
   if (enabled('broadcastNextMatches')) add('next', 1);
   if (enabled('broadcastCurrentMatches')) add('current', chunks(running, 10).length);
-  if (config.groupPhaseEnabled && enabled('broadcastCurrentResults')) {
+  if (config.groupPhaseEnabled && !groupPhaseComplete(current) && enabled('broadcastCurrentResults')) {
     const groups = groupStandings(current);
     const groupBatches = chunks(groups, 5);
     groupBatches.forEach((batch, batchIndex) => {
@@ -347,13 +352,15 @@ function renderSlide(slide, current) {
   }
   if (slide.kind === 'groups') {
     const groups = chunks(groupStandings(current), 5)[slide.batchIndex] || [];
-    return `${header('Ergebnisse Gruppenphase', current)}<div class="content"><div class="grid group-tables">
+    const rowPage = slide.rowPage || 0;
+    return `${header('Ergebnisse Gruppenphase', current)}<div class="content group-results"><div class="grid group-tables">
       ${groups.map((group, offset) => `<article class="card"><h2>Gruppe ${groupLabel(slide.batchIndex * 5 + offset)}</h2>
-        <table><thead><tr><th>Pl.</th><th>Name</th><th>Sp.</th><th>S</th><th>Ø</th></tr></thead>
-        <tbody>${(chunks(group, 5)[slide.rowPage] || []).map((row) => `<tr class="${row.qualified ? 'qualified' : ''}">
-          <td>${row.place}</td><td>${escapeHtml(entryName(row.entry))}</td><td>${row.played}</td><td>${row.wins}</td>
-          <td>${average(row.points, row.darts)}</td></tr>`).join('')}</tbody></table></article>`).join('')}
-      </div></div>`;
+        <table><thead><tr><th aria-label="Platzierung"></th><th aria-label="Name"></th><th>M</th><th>S</th><th>L</th><th>Ø</th></tr></thead>
+        <tbody>${(chunks(group, 5)[rowPage] || []).map((row, rowIndex) => `<tr class="${row.qualified ? 'qualified' : ''}">
+          <td>${group[rowPage * 5 + rowIndex - 1]?.place === row.place ? '' : row.place}</td><td>${escapeHtml(entryName(row.entry))}</td><td>${row.played}</td><td>${row.wins}</td>
+          <td>${row.legsWon}</td><td>${average(row.points, row.darts)}</td></tr>`).join('')}</tbody></table></article>`).join('')}
+      </div><div class="group-legend"><span class="group-legend-mark" aria-hidden="true"></span>
+      <span>für Endrunde qualifiziert</span></div></div>`;
   }
   const slots = slide.kind === 'lucky' ? tournament.draw?.brackets?.luckyLosers
     : tournament.draw?.configuration.groupPhaseEnabled ? tournament.draw?.brackets?.endRound
@@ -365,19 +372,24 @@ function renderSlide(slide, current) {
     ${available ? '' : '<p class="empty">Ergebnisse sind noch nicht verfügbar.</p>'}`;
 }
 
-function fitCurrentGames() {
-  const grid = page.querySelector('.current-games');
+function fitGrid(selector) {
+  const grid = page.querySelector(selector);
   if (!grid) return;
   grid.style.fontSize = '';
   const bounds = grid.getBoundingClientRect();
-  const availableHeight = grid.parentElement.getBoundingClientRect().bottom - bounds.top;
-  if (availableHeight > 0 && bounds.height > availableHeight) {
+  const bottom = selector === '.group-tables' ? page.querySelector('.group-legend').getBoundingClientRect().top
+    : grid.parentElement.getBoundingClientRect().bottom;
+  const availableHeight = bottom - bounds.top;
+  const cells = selector === '.group-tables' ? Array.from(grid.querySelectorAll('th, td')) : [];
+  const fits = () => grid.getBoundingClientRect().height <= availableHeight
+    && cells.every((cell) => cell.scrollWidth <= cell.clientWidth);
+  if (availableHeight > 0 && !fits()) {
     let min = 0;
     let max = 100;
     for (let i = 0; i < 16; i += 1) {
       const size = (min + max) / 2;
       grid.style.fontSize = `${size}%`;
-      if (grid.getBoundingClientRect().height <= availableHeight) min = size;
+      if (fits()) min = size;
       else max = size;
     }
     grid.style.fontSize = `${min}%`;
@@ -401,8 +413,21 @@ function fitNextMatches() {
 }
 
 function fitSlides() {
-  fitCurrentGames();
+  fitGrid('.current-games');
+  fitGrid('.group-tables');
   fitNextMatches();
+}
+
+function removeCompletedGroupSlides() {
+  if (!groupPhaseComplete(data) || !sequence.some((slide) => slide.kind === 'groups')) return;
+  const currentIsGroup = sequence[position]?.kind === 'groups';
+  position -= sequence.slice(0, position).filter((slide) => slide.kind === 'groups').length;
+  sequence = sequence.filter((slide) => slide.kind !== 'groups');
+  if (position >= sequence.length) {
+    sequence = slidePages(data);
+    position = 0;
+  }
+  if (currentIsGroup) nextSlideAt = Date.now() + data.settings.broadcasting.slideDurationSeconds * 1000;
 }
 
 function render() {
@@ -439,6 +464,8 @@ async function refresh() {
       sequence = slidePages(data);
       position = 0;
       nextSlideAt = Date.now() + settings.data.broadcasting.slideDurationSeconds * 1000;
+    } else {
+      removeCompletedGroupSlides();
     }
     render();
     errorBox.hidden = true;
@@ -468,4 +495,4 @@ setInterval(advance, 250);
 window.addEventListener('pagehide', () => { void heartbeat(true); });
 window.addEventListener('pageshow', () => { void heartbeat().catch(showError); });
 window.addEventListener('resize', fitSlides);
-window.addEventListener('load', fitNextMatches, true);
+window.addEventListener('load', fitSlides, true);
