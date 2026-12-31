@@ -346,7 +346,7 @@ app.post('/api/database/reset', async (req, res) => {
   }
 
   try {
-    await resetDatabase(database, { restoreDefaults: true });
+    await resetDatabase(database);
     return res.status(200).json({ ok: true, message: 'Local database reset' });
   } catch (error) {
     console.error('Failed to reset local database:', error);
@@ -381,27 +381,6 @@ app.get('/api/ready', async (_req, res) => {
       checks: { database: 'error' },
       message: 'Backend is reachable, but the database connection failed',
       timestamp: new Date().toISOString(),
-    });
-  }
-});
-
-app.get('/api/test-tools', (_req, res) => {
-  res.json({ databaseResetEnabled: config.enableTestDatabaseReset });
-});
-
-app.post('/api/test/reset-database', async (_req, res) => {
-  if (!config.enableTestDatabaseReset) {
-    return res.sendStatus(404);
-  }
-
-  try {
-    await resetDatabase();
-    return res.status(200).json({ ok: true, message: 'Test database cleared' });
-  } catch (error) {
-    console.error('Failed to reset test database:', error);
-    return res.status(500).json({
-      ok: false,
-      message: 'Could not reset test database',
     });
   }
 });

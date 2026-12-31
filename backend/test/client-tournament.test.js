@@ -362,7 +362,6 @@ test('active client tournament is persistent, unique, and protected during play'
     assert.equal(start.message, 'Another tournament is already running');
     assert.equal((await request('/api/client/tournament', 'GET')).data.id, first.id);
 
-    assert.equal((await request('/api/test-tools', 'GET')).databaseResetEnabled, false);
     assert.equal((await request('/api/database/reset', 'POST', {})).status, 400);
     assert.equal((await request('/api/database/reset', 'POST', { confirmed: true })).status, 400);
     assert.equal((await request('/api/database/reset', 'POST', { resetConfirmed: true })).status, 400);

@@ -794,24 +794,19 @@ export async function cleanupLocalData(pool: Pool = database): Promise<{
   }
 }
 
-export async function resetDatabase(
-  pool: Pool = database,
-  { restoreDefaults = false }: { restoreDefaults?: boolean } = {},
-): Promise<void> {
+export async function resetDatabase(pool: Pool = database): Promise<void> {
   const client = await pool.connect();
 
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(827364827364)');
     await client.query('TRUNCATE TABLE tournaments, persons, teams RESTART IDENTITY CASCADE');
-    if (restoreDefaults) {
-      await client.query('TRUNCATE TABLE general_settings, checkout_routes');
-      await client.query(
-        'INSERT INTO general_settings (id, settings) VALUES (1, $1::jsonb)',
-        [JSON.stringify(DEFAULT_GENERAL_SETTINGS)],
-      );
-      await seedCheckoutRoutes(client);
-    }
+    await client.query('TRUNCATE TABLE general_settings, checkout_routes');
+    await client.query(
+      'INSERT INTO general_settings (id, settings) VALUES (1, $1::jsonb)',
+      [JSON.stringify(DEFAULT_GENERAL_SETTINGS)],
+    );
+    await seedCheckoutRoutes(client);
     await client.query('COMMIT');
   } catch (error) {
     try {

@@ -333,6 +333,7 @@ test('database bootstrap is repeatable and enforces core relationships', {
 
     await testPool.query(`INSERT INTO tournaments (name) VALUES ('Reset test')`);
     await testPool.query(`INSERT INTO persons (first_name, last_name, gender) VALUES ('Reset', 'Player', 'm')`);
+    await testPool.query('UPDATE general_settings SET settings = $1::jsonb WHERE id = 1', [JSON.stringify({ custom: true })]);
     await testPool.query("UPDATE checkout_routes SET route = '[\"S20\",\"T20\",\"BULL\"]'::jsonb WHERE score = 170 AND darts_required = 3");
     const migrationsBeforeReset = await testPool.query('SELECT count(*)::integer AS count FROM schema_migrations');
     await testPool.query(`
@@ -342,12 +343,12 @@ test('database bootstrap is repeatable and enforces core relationships', {
       CREATE TRIGGER reject_reset_settings BEFORE INSERT ON general_settings
       FOR EACH ROW EXECUTE FUNCTION reject_reset_settings();
     `);
-    await assert.rejects(resetDatabase(testPool, { restoreDefaults: true }), /Reset test failure/);
+    await assert.rejects(resetDatabase(testPool), /Reset test failure/);
     assert.equal((await testPool.query('SELECT count(*)::integer AS count FROM tournaments')).rows[0].count, 1);
     assert.equal((await testPool.query('SELECT count(*)::integer AS count FROM persons')).rows[0].count, 1);
     assert.deepEqual((await testPool.query('SELECT settings FROM general_settings WHERE id = 1')).rows[0].settings, { custom: true });
     await testPool.query('DROP TRIGGER reject_reset_settings ON general_settings');
-    await resetDatabase(testPool, { restoreDefaults: true });
+    await resetDatabase(testPool);
     assert.equal((await testPool.query('SELECT count(*)::integer AS count FROM tournaments')).rows[0].count, 0);
     assert.equal((await testPool.query('SELECT count(*)::integer AS count FROM persons')).rows[0].count, 0);
     assert.deepEqual((await testPool.query('SELECT settings FROM general_settings WHERE id = 1')).rows[0].settings, DEFAULT_GENERAL_SETTINGS);
