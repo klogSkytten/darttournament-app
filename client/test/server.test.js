@@ -633,6 +633,7 @@ async function correctionFixture() {
   };
   let correctionResponse = null;
   let failCorrection = false;
+  let failVisit = false;
   let failRefresh = false;
   const requests = [];
   const context = vm.createContext({
@@ -656,7 +657,12 @@ async function correctionFixture() {
         game.revision += 1;
         return { ok: true, json: async () => ({ data: { match, game: structuredClone(game) } }) };
       }
-      if (url.endsWith('/visits')) return { ok: true, json: async () => ({ data: { match, game: structuredClone(game) } }) };
+      if (url.endsWith('/visits')) {
+        if (failVisit) return { ok: false, json: async () => ({
+          detail: 'Übertragung fehlgeschlagen', code: failVisit === true ? undefined : failVisit,
+        }) };
+        return { ok: true, json: async () => ({ data: { match, game: structuredClone(game) } }) };
+      }
       throw new Error(`Unexpected request: ${url}`);
     },
     console: { error() {} },
@@ -665,16 +671,150 @@ async function correctionFixture() {
   await new Promise((resolve) => setImmediate(resolve));
   await context.openGame(match.id);
   return {
-    elements, requests, game,
+    elements, requests, game, match, context,
     click(action, extra = {}) {
       elements.gameContent.handlers.click({ target: { closest: () => ({ dataset: { action, ...extra } }) } });
     },
     respondWith(nextGame) { correctionResponse = nextGame; },
     failCorrection(value) { failCorrection = value; },
+    failVisit(value) { failVisit = value; },
     failRefresh(value) { failRefresh = value; },
     setServerGame(value) { game = structuredClone(value); },
   };
 }
+
+function displayedScores(fixture) {
+  return Array.from(
+    fixture.elements.gameContent.innerHTML.matchAll(/<strong class="game-score-remaining">(\d+)<\/strong>/g),
+    (match) => Number(match[1]),
+  );
+}
+
+test('remaining scores preview the active visit without sending individual darts', async (t) => {
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const sentVisits = (fixture) => fixture.requests.filter((request) => request.url.endsWith('/visits'));
+  await t.test('updates and corrects individual darts before submitting the complete visit', async () => {
+    const f = await correctionFixture();
+    assert.deepEqual(displayedScores(f), [100, 100]);
+    f.click('number', { value: '20' });
+    assert.deepEqual(displayedScores(f), [80, 100]);
+    assert.equal(vm.runInContext('currentGame.snapshot.remainingScores.a', f.context), 100);
+    assert.equal(sentVisits(f).length, 0);
+
+    f.click('number', { value: '5' });
+    assert.deepEqual(displayedScores(f), [75, 100]);
+    assert.equal(sentVisits(f).length, 0);
+    f.click('select-current-dart', { index: '1' });
+    f.click('number', { value: '10' });
+    assert.deepEqual(displayedScores(f), [70, 100]);
+    assert.equal(sentVisits(f).length, 0);
+
+    f.click('bouncer');
+    assert.deepEqual(displayedScores(f), [70, 100]);
+    assert.equal(sentVisits(f).length, 1);
+    assert.deepEqual(JSON.parse(sentVisits(f)[0].options.body).darts, [
+      { kind: 'number', value: 20, multiplier: 1 },
+      { kind: 'number', value: 10, multiplier: 1 },
+      { kind: 'bouncer' },
+    ]);
+    await settle();
+    assert.deepEqual(displayedScores(f), [100, 100]);
+  });
+
+  for (const { rule, multiplier, expected } of [
+    { rule: 'double_in', multiplier: '2', expected: 60 },
+    { rule: 'master_in', multiplier: '3', expected: 40 },
+  ]) {
+    await t.test(`${rule} ignores darts before opening and counts the opening dart`, async () => {
+      const f = await correctionFixture();
+      f.match.rules.startRule = rule;
+      const game = structuredClone(f.game);
+      game.snapshot.openedEntries.a = false;
+      const lastDart = expected === 60 ? 'D20' : 'D10';
+      game.checkoutRoutes = [{ score: expected, dartsRequired: 2, route: ['S20', lastDart] }];
+      f.setServerGame(game);
+      await f.context.openGame('match-1');
+      f.click('number', { value: '20' });
+      assert.deepEqual(displayedScores(f), [100, 100]);
+      f.click('select-current-dart', { index: '0' });
+      f.click('multiplier', { value: multiplier });
+      f.click('number', { value: '20' });
+      assert.deepEqual(displayedScores(f), [expected, 100]);
+      assert.match(f.elements.gameContent.innerHTML, new RegExp(`Checkout-Weg: S20, ${lastDart}`));
+      f.click('number', { value: '0' });
+      assert.deepEqual(displayedScores(f), [expected, 100]);
+      assert.equal(sentVisits(f).length, 0);
+    });
+  }
+
+  await t.test('a bust restores the visit start score and is submitted immediately', async () => {
+    const f = await correctionFixture();
+    const game = structuredClone(f.game);
+    game.snapshot.remainingScores.a = 40;
+    f.setServerGame(game);
+    await f.context.openGame('match-1');
+    f.click('number', { value: '20' });
+    assert.deepEqual(displayedScores(f), [20, 100]);
+    assert.equal(sentVisits(f).length, 0);
+    f.click('number', { value: '20' });
+    assert.deepEqual(displayedScores(f), [40, 100]);
+    assert.equal(sentVisits(f).length, 1);
+    assert.equal(JSON.parse(sentVisits(f)[0].options.body).darts.length, 2);
+    await settle();
+  });
+
+  await t.test('a checkout displays zero and is submitted immediately', async () => {
+    const f = await correctionFixture();
+    const game = structuredClone(f.game);
+    game.snapshot.remainingScores.a = 40;
+    f.setServerGame(game);
+    await f.context.openGame('match-1');
+    f.click('multiplier', { value: '2' });
+    f.click('number', { value: '20' });
+    assert.deepEqual(displayedScores(f), [0, 100]);
+    assert.equal(sentVisits(f).length, 1);
+    assert.equal(JSON.parse(sentVisits(f)[0].options.body).darts.length, 1);
+    await settle();
+  });
+
+  await t.test('also previews the first visit before a no-bull-off game starts', async () => {
+    const f = await correctionFixture();
+    f.match.rules.bullOutRule = 'no_bullout';
+    const game = structuredClone(f.game);
+    game.status = 'ready';
+    game.setup.teamFirstThrowers = { a: 'ada', b: 'bea' };
+    f.setServerGame(game);
+    await f.context.openGame('match-1');
+    f.click('number', { value: '20' });
+    assert.deepEqual(displayedScores(f), [80, 100]);
+    assert.equal(sentVisits(f).length, 0);
+  });
+
+  await t.test('does not apply an unconfirmed visit to a refreshed player or retry', async () => {
+    const f = await correctionFixture();
+    f.failVisit('GAME_REVISION_CONFLICT');
+    f.click('number', { value: '20' });
+    f.click('number', { value: '5' });
+    f.click('number', { value: '10' });
+    assert.deepEqual(displayedScores(f), [65, 100]);
+    await settle();
+    assert.deepEqual(displayedScores(f), [100, 100]);
+    assert.match(f.elements.gameContent.innerHTML, /Übertragung fehlgeschlagen/);
+    const updated = structuredClone(f.game);
+    updated.revision += 1;
+    updated.snapshot.currentEntryId = 'b';
+    updated.snapshot.currentPlayerId = 'bea';
+    updated.snapshot.remainingScores.b = 95;
+    f.setServerGame(updated);
+    f.click('refresh-game');
+    await settle();
+    assert.deepEqual(displayedScores(f), [100, 95]);
+    f.failVisit(false);
+    f.click('retry-visit');
+    assert.deepEqual(displayedScores(f), [100, 95]);
+    await settle();
+  });
+});
 
 test('correction preserves and revalidates the unfinished visit', async (t) => {
   const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -684,11 +824,13 @@ test('correction preserves and revalidates the unfinished visit', async (t) => {
     f.click('select-current-dart', { index: '0' });
     f.click('multiplier', { value: '2' });
     f.click('correct-visit', { turn: '1' });
+    assert.deepEqual(displayedScores(f), [100, 100]);
     assert.equal(f.elements.backToMatches.disabled, true);
     f.click('number', { value: '5' });
     f.click('correct-visit', { turn: '1' });
     assert.match(f.elements.gameContent.innerHTML, />S5<\/button>/);
     f.click('cancel-correction');
+    assert.deepEqual(displayedScores(f), [80, 100]);
     assert.match(f.elements.gameContent.innerHTML, /class="game-dart is-selected"[^>]*>S20<\/button>/);
     assert.equal(f.elements.backToMatches.disabled, false);
     f.click('number', { value: '2' });
@@ -705,10 +847,12 @@ test('correction preserves and revalidates the unfinished visit', async (t) => {
     f.respondWith(corrected);
     f.click('save-correction');
     await settle();
+    assert.deepEqual(displayedScores(f), [55, 100]);
     assert.match(f.elements.gameContent.innerHTML, /data-action="select-current-dart"[^>]*>S20<\/button>[\s\S]*data-action="select-current-dart"[^>]*>S5<\/button>/);
     assert.equal(f.requests.filter((request) => request.url.endsWith('/visits')).length, 0);
     f.click('number', { value: '10' });
     await settle();
+    assert.deepEqual(displayedScores(f), [80, 100]);
     const request = f.requests.find((item) => item.url.endsWith('/visits'));
     assert.deepEqual(JSON.parse(request.options.body).darts.map((dart) => dart.value), [20, 5, 10]);
   });

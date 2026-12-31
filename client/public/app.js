@@ -387,16 +387,21 @@ function inspectDarts(darts, startScore, startOpened) {
     if (!opened && opensIn(dart, currentMatch.rules.startRule)) opened = true;
     if (!opened) continue;
     const next = score - dartPoints(dart);
-    if (next === 0) return {
-      status: legalOut(dart, currentMatch.rules.checkoutRule) ? 'checkout' : 'bust',
-      processed: index + 1,
-    };
+    if (next === 0) {
+      const checkout = legalOut(dart, currentMatch.rules.checkoutRule);
+      return {
+        status: checkout ? 'checkout' : 'bust',
+        processed: index + 1,
+        remainingScore: checkout ? 0 : startScore,
+        opened,
+      };
+    }
     if (next < 0 || (next === 1 && score !== 1 && currentMatch.rules.checkoutRule !== 'single_out')) {
-      return { status: 'bust', processed: index + 1 };
+      return { status: 'bust', processed: index + 1, remainingScore: startScore, opened };
     }
     score = next;
   }
-  return { status: darts.length === 3 ? 'complete' : null, processed: darts.length };
+  return { status: darts.length === 3 ? 'complete' : null, processed: darts.length, remainingScore: score, opened };
 }
 
 function suspendedDraftProblem() {
@@ -563,19 +568,18 @@ function renderGame() {
       ? '–' : Number(partyAverage).toFixed(2);
     const lastVisit = lastVisitsByEntry.get(party.id);
     const remainingScore = Number(snapshot.remainingScores[party.id]);
-    const hasActiveDraft = currentGame.status === 'playing'
+    const hasActiveDraft = (currentGame.status === 'playing' || configuredNoBullOff)
       && correctionTurn === null
+      && !suspendedDraft
+      && (!pendingVisit || (gameBusy && pendingVisit.showPreview))
       && party.id === currentEntryId;
     const availableDarts = hasActiveDraft ? Math.max(0, 3 - currentDraft.length) : 3;
     const draftOutcome = hasActiveDraft && currentDraft.length
       ? inspectDarts(currentDraft, remainingScore, snapshot.openedEntries?.[party.id])
       : null;
-    const checkoutScore = hasActiveDraft
-      && currentDraft.length
-      && snapshot.openedEntries?.[party.id]
-      ? currentDraft.reduce((score, dart) => score - dartPoints(dart), remainingScore)
-      : remainingScore;
-    const checkoutRoute = snapshot.openedEntries?.[party.id]
+    const checkoutScore = draftOutcome ? draftOutcome.remainingScore : remainingScore;
+    const opened = draftOutcome ? draftOutcome.opened : snapshot.openedEntries?.[party.id];
+    const checkoutRoute = opened
       && !['awaiting_confirmation', 'completed'].includes(currentGame.status)
       && !['bust', 'checkout'].includes(draftOutcome?.status)
       ? (currentGame.checkoutRoutes || [])
@@ -604,7 +608,7 @@ function renderGame() {
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m4.93 4.93 14.14 14.14"></path></svg>
         <span>${averageText}</span>
       </span>
-      <strong class="game-score-remaining">${remainingScore}</strong>
+      <strong class="game-score-remaining">${checkoutScore}</strong>
       ${lastVisitDisplay}
       ${checkoutRouteBadges}
       ${lastVisit ? '<span class="visually-hidden">Letzte Aufnahme korrigieren</span>' : ''}
@@ -784,7 +788,8 @@ async function refreshCurrentGame(force = false) {
 
 async function submitVisit(darts, turnNumber = null) {
   if (gameBusy || !currentGame) return;
-  pendingVisit = { darts: darts.slice(), turnNumber };
+  // A retry may follow a refresh that changed the player or game state.
+  pendingVisit = { darts: darts.slice(), turnNumber, showPreview: !pendingVisit && turnNumber === null };
   gameBusy = true;
   gameError = '';
   renderGame();
