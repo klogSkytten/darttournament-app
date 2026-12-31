@@ -589,8 +589,8 @@ function renderGame() {
       : null;
     const lastVisitDisplay = lastVisit ? `
       <span class="game-score-last-visit">
-        ${lastVisit.darts.map((dart) => `<span class="game-dart">${escapeHtml(displayDart(dart))}</span>`).join('')}
-        ${lastVisit.wasBust ? '<span class="game-dart is-bust">Bust</span>' : ''}
+        ${lastVisit.darts.map((dart) => `<span class="game-dart${lastVisit.wasBust ? ' is-bust' : ''}">${escapeHtml(displayDart(dart))}</span>`).join('')}
+        ${lastVisit.wasBust ? '<span class="visually-hidden">Überworfen</span>' : ''}
       </span>` : '';
     const checkoutRouteBadges = `<span class="game-checkout-route"${checkoutRoute
       ? ` aria-label="Checkout-Weg: ${escapeHtml(checkoutRoute.route.join(', '))}"`

@@ -690,6 +690,28 @@ function displayedScores(fixture) {
   );
 }
 
+test('bust highlights each dart of the last visit without adding a visible badge', async () => {
+  const fixture = await correctionFixture();
+  vm.runInContext(`
+    currentGame.lastVisits = [
+      { tournamentEntryId: 'a', turnNumber: 2, wasBust: true,
+        darts: [{ kind: 'number', value: 20, multiplier: 3 }, { kind: 'number', value: 5, multiplier: 1 }] },
+      { tournamentEntryId: 'b', turnNumber: 1, wasBust: false,
+        darts: [{ kind: 'number', value: 19, multiplier: 1 }] },
+    ];
+    renderGame();
+  `, fixture.context);
+  const html = fixture.elements.gameContent.innerHTML;
+  assert.match(html, /<span class="game-dart is-bust">T20<\/span><span class="game-dart is-bust">S5<\/span>/);
+  assert.match(html, /<span class="visually-hidden">Überworfen<\/span>/);
+  assert.match(html, /<span class="game-dart">S19<\/span>/);
+  assert.doesNotMatch(html, />Bust</);
+  assert.equal((html.match(/class="game-dart is-bust"/g) || []).length, 2);
+
+  vm.runInContext('currentGame.lastVisits[0].darts.pop(); renderGame();', fixture.context);
+  assert.equal((fixture.elements.gameContent.innerHTML.match(/class="game-dart is-bust"/g) || []).length, 1);
+});
+
 test('remaining scores preview the active visit without sending individual darts', async (t) => {
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   const sentVisits = (fixture) => fixture.requests.filter((request) => request.url.endsWith('/visits'));
