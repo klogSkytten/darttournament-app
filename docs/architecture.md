@@ -79,7 +79,9 @@ the admin status is active while at least one display has a recent heartbeat.
 The service drops a display after twenty seconds without one. The display uses
 the frontend's wordmark and board watermark via the same Traefik origin.
 Group standings use the saved group ranking criteria and confirmed match
-results. A qualification place that is tied at the cutoff is not highlighted
+results. The group slide remains visible after the group phase until the first
+final-round or Lucky Losers match starts; qualification tie-breaks do not
+hide it. A qualification place that is tied at the cutoff is not highlighted
 until the tie is resolved; missing averages do not break ties. Final and Lucky
 Losers brackets are shown only after all group matches are complete. The
 backend advances later phases and exposes resolved future participants as a

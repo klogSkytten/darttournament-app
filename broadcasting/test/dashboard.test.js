@@ -117,7 +117,7 @@ test('group tables show shared places only for the first entry, including across
   assert.match(secondPage, /<td><\/td><td>f<\/td>/);
 });
 
-test('group slides stop when the group phase is completed', async () => {
+test('group slides remain until the first final-round or lucky-losers match starts', async () => {
   const context = dashboard();
   await new Promise(setImmediate);
   context.input = fixture();
@@ -129,7 +129,26 @@ test('group slides stop when the group phase is completed', async () => {
   }];
   assert.equal(vm.runInContext("slidePages(input).some(slide => slide.kind === 'groups')", context), true);
   context.input.matches.phases[0].status = 'completed';
+  context.input.matches.matches.push(
+    { phaseType: 'knockout', phaseName: 'Endrunde · Halbfinale', status: 'scheduled' },
+    { phaseType: 'lucky_losers', phaseName: 'Lucky Losers · Finale', status: 'scheduled' },
+    { phaseType: 'knockout', phaseName: 'Entscheidungsspiele · Qualifikation', status: 'in_progress' },
+  );
+  context.input.matches.phases.push({
+    phase_type: 'knockout', name: 'Entscheidungsspiele · Qualifikation',
+    settings: { qualificationTieBreak: {} },
+  });
+  assert.equal(vm.runInContext("slidePages(input).some(slide => slide.kind === 'groups')", context), true);
+  for (const index of [1, 2]) {
+    for (const status of ['in_progress', 'completed']) {
+      context.input.matches.matches[index].status = status;
+      assert.equal(vm.runInContext("slidePages(input).some(slide => slide.kind === 'groups')", context), false);
+    }
+    context.input.matches.matches[index].status = 'scheduled';
+  }
+  context.input.tournament.broadcast_options.broadcastCurrentResults = false;
   assert.equal(vm.runInContext("slidePages(input).some(slide => slide.kind === 'groups')", context), false);
+  context.input.tournament.broadcast_options.broadcastCurrentResults = true;
 
   context.fetch = async (url) => ({
     ok: true,
@@ -145,6 +164,10 @@ test('group slides stop when the group phase is completed', async () => {
     sequence = [{ kind: 'next' }, { kind: 'groups' }, { kind: 'groups' }, { kind: 'current' }];
     position = 0; nextSlideAt = 123;
   `, context);
+  await vm.runInContext('refresh()', context);
+  assert.equal(vm.runInContext("sequence.map(slide => slide.kind).join(',')", context), 'next,groups,groups,current');
+  assert.equal(vm.runInContext('nextSlideAt', context), 123);
+  context.input.matches.matches[2].status = 'in_progress';
   await vm.runInContext('refresh()', context);
   assert.equal(vm.runInContext("sequence.map(slide => slide.kind).join(',')", context), 'next,current');
   assert.equal(vm.runInContext('sequence[position].kind', context), 'next');
@@ -165,6 +188,18 @@ test('group slides stop when the group phase is completed', async () => {
   vm.runInContext("sequence = [{ kind: 'groups' }]; position = 0;", context);
   await vm.runInContext('refresh()', context);
   assert.equal(vm.runInContext('sequence.length', context), 0);
+});
+
+test('group results remain visible when a tournament has no final round or lucky losers', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.tournament.status = 'finished';
+  context.input.tournament.draw.configuration.placementPhaseEnabled = false;
+  context.input.tournament.draw.configuration.luckyLosers = false;
+  context.input.matches.phases[0].status = 'completed';
+  assert.equal(vm.runInContext("slidePages(input).some(slide => slide.kind === 'groups')", context), true);
+  context.input.tournament.draw.configuration.groupPhaseEnabled = false;
+  assert.equal(vm.runInContext("slidePages(input).some(slide => slide.kind === 'groups')", context), false);
 });
 
 test('missing averages do not decide places when later criteria exist', () => {

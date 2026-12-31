@@ -160,8 +160,14 @@ function groupsComplete(current) {
   return matches.length > 0 && matches.every((match) => match.status === 'completed');
 }
 
-function groupPhaseComplete(current) {
-  return current.matches.phases.some((phase) => phase.phase_type === 'group' && phase.status === 'completed');
+function eliminationStarted(current) {
+  const tieBreakPhases = new Set(current.matches.phases
+    .filter((phase) => phase.settings?.qualificationTieBreak)
+    .map((phase) => phase.name));
+  return current.matches.matches.some((match) =>
+    ['knockout', 'lucky_losers'].includes(match.phaseType)
+      && !tieBreakPhases.has(match.phaseName)
+      && ['in_progress', 'completed'].includes(match.status));
 }
 
 function drawGroupPages(tournament) {
@@ -211,7 +217,7 @@ function slidePages(current) {
   const running = matches.matches.filter((match) => match.status === 'in_progress');
   if (enabled('broadcastNextMatches')) add('next', 1);
   if (enabled('broadcastCurrentMatches')) add('current', chunks(running, 10).length);
-  if (config.groupPhaseEnabled && !groupPhaseComplete(current) && enabled('broadcastCurrentResults')) {
+  if (config.groupPhaseEnabled && !eliminationStarted(current) && enabled('broadcastCurrentResults')) {
     const groups = groupStandings(current);
     const groupBatches = chunks(groups, 5);
     groupBatches.forEach((batch, batchIndex) => {
@@ -423,8 +429,8 @@ function fitSlides() {
   fitNextMatches();
 }
 
-function removeCompletedGroupSlides() {
-  if (!groupPhaseComplete(data) || !sequence.some((slide) => slide.kind === 'groups')) return;
+function removeGroupSlidesAfterEliminationStarts() {
+  if (!eliminationStarted(data) || !sequence.some((slide) => slide.kind === 'groups')) return;
   const currentIsGroup = sequence[position]?.kind === 'groups';
   position -= sequence.slice(0, position).filter((slide) => slide.kind === 'groups').length;
   sequence = sequence.filter((slide) => slide.kind !== 'groups');
@@ -470,7 +476,7 @@ async function refresh() {
       position = 0;
       nextSlideAt = Date.now() + settings.data.broadcasting.slideDurationSeconds * 1000;
     } else {
-      removeCompletedGroupSlides();
+      removeGroupSlidesAfterEliminationStarts();
     }
     render();
     errorBox.hidden = true;
