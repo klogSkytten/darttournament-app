@@ -998,3 +998,32 @@ test('display status tracks multiple independent displays and leave events', asy
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test('slide timer line resumes after a redraw and restarts with the next slide', async () => {
+  const runs = [];
+  const line = () => ({
+    dataset: {},
+    getAnimations: () => [],
+    animate() {
+      const run = { currentTime: 0 };
+      runs.push(run);
+      return run;
+    },
+  });
+  let current = line();
+  const page = { innerHTML: '', querySelector: (selector) => selector === '.slide-timer' ? current : null };
+  const context = dashboard(page);
+  await new Promise(setImmediate);
+  vm.runInContext(`
+    data = { settings: { broadcasting: { slideDurationSeconds: 10 } } };
+    nextSlideAt = Date.now() + 6000;
+    syncSlideTimer();
+    syncSlideTimer();
+  `, context);
+  assert.equal(runs.length, 1);
+  current = line();
+  vm.runInContext('syncSlideTimer()', context);
+  assert.ok(runs[1].currentTime >= 4000 && runs[1].currentTime < 5000);
+  vm.runInContext('nextSlideAt = Date.now() + 10000; syncSlideTimer()', context);
+  assert.ok(runs[2].currentTime < 1000);
+});

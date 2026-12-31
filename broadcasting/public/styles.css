@@ -12,7 +12,8 @@
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body { display: grid; grid-template-rows: minmax(0, 1fr) var(--footer-height); font-size: clamp(12px, min(1.6vw, 2.85vh), 64px); }
 #display { min-height: 0; overflow: hidden; padding: 2.5vh 3vw; display: flex; flex-direction: column; gap: 2vh; }
-header { display: flex; align-items: center; gap: 3vw; border-bottom: .12em solid #e2e8f0; padding-bottom: 1.5vh; }
+header { position: relative; display: flex; align-items: center; gap: 3vw; border-bottom: .12em solid #e2e8f0; padding-bottom: 1.5vh; }
+.slide-timer { position: absolute; top: 100%; right: 0; left: 0; height: .12em; background: var(--prime); transform-origin: right; }
 header img { width: 14vw; max-height: 7vh; }
 header h1, header p, h2 { margin: 0; }
 header h1 { font-size: 2em; color: var(--prime); line-height: 1.1; }

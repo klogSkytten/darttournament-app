@@ -353,7 +353,7 @@ function badges(entries) {
 
 function header(title, current, subtitle = '') {
   return `<header><img src="/logo-wordmark.svg" alt="Dart Tournament"><div><h1>${escapeHtml(title)}</h1>
-    <p>${escapeHtml(subtitle || current.tournament.name)}</p></div></header>`;
+    <p>${escapeHtml(subtitle || current.tournament.name)}</p></div><span class="slide-timer" aria-hidden="true"></span></header>`;
 }
 
 function seedName(seed, entries) {
@@ -642,6 +642,18 @@ function render() {
     renderedHtml = html;
     fitSlides();
   }
+  syncSlideTimer();
+}
+
+// Follows the slide deadline, so a data refresh that redraws the header does not restart the line.
+function syncSlideTimer() {
+  const line = page.querySelector('.slide-timer');
+  if (!line || line.dataset.deadline === String(nextSlideAt)) return;
+  line.dataset.deadline = String(nextSlideAt);
+  const duration = data.settings.broadcasting.slideDurationSeconds * 1000;
+  line.getAnimations().forEach((animation) => animation.cancel());
+  const animation = line.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration, fill: 'forwards' });
+  animation.currentTime = Math.min(duration, Math.max(0, duration - (nextSlideAt - Date.now())));
 }
 
 async function refresh() {
