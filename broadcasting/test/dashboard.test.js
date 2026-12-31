@@ -384,6 +384,82 @@ test('next matches include resolved future pairings without assigning a board pr
   assert.match(html, /#5<small>Lucky Losers<\/small>[\s\S]*<strong>c<\/strong>[\s\S]*<strong>d<\/strong>[\s\S]*Board –/);
 });
 
+test('next matches disappear only after the final starts and no future matches remain', async () => {
+  const context = dashboard();
+  await new Promise(setImmediate);
+  context.input = fixture();
+  context.input.settings = { broadcasting: { slideDurationSeconds: 10 } };
+  const final = { matchNumber: 10, phaseType: 'knockout', phaseName: 'Endrunde · Finale',
+    label: 'Finale', status: 'scheduled', participants: [] };
+  context.input.matches.matches = [final];
+  const hasNext = () => vm.runInContext("slidePages(input).some(slide => slide.kind === 'next')", context);
+  assert.equal(hasNext(), true);
+  final.status = 'in_progress';
+  assert.equal(hasNext(), false);
+  final.status = 'completed';
+  assert.equal(hasNext(), false);
+  final.status = 'in_progress';
+  final.phaseType = 'lucky_losers';
+  assert.equal(hasNext(), true);
+  final.phaseType = 'knockout';
+  context.input.matches.phases.push({ name: final.phaseName, settings: { qualificationTieBreak: {} } });
+  assert.equal(hasNext(), true);
+  context.input.matches.phases.pop();
+  context.input.matches.matches.push({ matchNumber: 11, status: 'scheduled' });
+  assert.equal(hasNext(), true);
+  context.input.matches.matches.pop();
+  context.input.matches.plannedMatches = [{ matchNumber: 11, participants: [] }];
+  assert.equal(hasNext(), true);
+  context.input.matches.plannedMatches = [];
+  context.input.matches.phases[0].settings.progressionPlan = { matches: [{ number: 10 }, { number: 11 }] };
+  assert.equal(hasNext(), true);
+  context.input.matches.phases[0].settings.progressionPlan.matches.pop();
+  assert.equal(hasNext(), false);
+
+  context.fetch = async (url) => ({
+    ok: true,
+    json: async () => ({
+      data: url === '/api/broadcast/tournament' ? context.input.tournament
+        : url === '/api/settings' ? context.input.settings
+          : url.endsWith('/entries') ? context.input.entries : context.input.matches,
+    }),
+  });
+  vm.runInContext(`
+    data = input; phaseKey = 't:running:undefined';
+    sequence = [{ kind: 'current' }, { kind: 'next' }, { kind: 'final' }];
+    position = 1; nextSlideAt = 0;
+  `, context);
+  await vm.runInContext('refresh()', context);
+  assert.equal(vm.runInContext("sequence.map(slide => slide.kind).join(',')", context), 'current,final');
+  assert.equal(vm.runInContext('sequence[position].kind', context), 'final');
+  assert.ok(vm.runInContext('nextSlideAt', context) > Date.now());
+});
+
+test('final and lucky loser brackets highlight only running matches', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.tournament.draw.brackets = {
+    endRound: ['a', 'b', 'c', 'd'],
+    luckyLosers: ['a', 'b', 'c', 'd'],
+  };
+  for (const [kind, phaseType] of [['final', 'knockout'], ['lucky', 'lucky_losers']]) {
+    context.kind = kind;
+    context.input.matches.matches = [
+      { phaseType, status: 'in_progress', participants: [
+        { tournamentEntryId: 'a', legsWon: 1 }, { tournamentEntryId: 'b', legsWon: 0 },
+      ] },
+      { phaseType, status: 'scheduled', participants: [{ tournamentEntryId: 'c' }, { tournamentEntryId: 'd' }] },
+    ];
+    let html = vm.runInContext('renderSlide({kind}, input)', context);
+    assert.match(html, /class="bracket-match is-running"><div><span>a<\/span><b>1<\/b>/);
+    assert.match(html, /class="bracket-match"><div><span>c<\/span>/);
+    context.input.matches.matches[0].status = 'completed';
+    context.input.matches.matches[0].winnerEntryId = 'a';
+    html = vm.runInContext('renderSlide({kind}, input)', context);
+    assert.doesNotMatch(html, /bracket-match is-running/);
+  }
+});
+
 test('final and lucky loser brackets use resolved qualification seeds and match results', () => {
   const context = dashboard();
   context.input = fixture();

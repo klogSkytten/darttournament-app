@@ -206,6 +206,20 @@ function eliminationStarted(current) {
       && ['in_progress', 'completed'].includes(match.status));
 }
 
+function finalMatchStartedWithNoUpcoming(current) {
+  const matches = current.matches.matches;
+  const tieBreakPhases = new Set(current.matches.phases
+    .filter((phase) => phase.settings?.qualificationTieBreak).map((phase) => phase.name));
+  const finalStarted = matches.some((match) => match.phaseType === 'knockout'
+    && match.label === 'Finale' && !tieBreakPhases.has(match.phaseName)
+    && ['in_progress', 'completed'].includes(match.status));
+  if (!finalStarted || matches.some((match) => match.status === 'scheduled')) return false;
+  const existingNumbers = new Set(matches.map((match) => match.matchNumber));
+  return !(current.matches.plannedMatches || []).some((match) => !existingNumbers.has(match.matchNumber))
+    && !current.matches.phases.some((phase) => (phase.settings?.progressionPlan?.matches || [])
+      .some((match) => !existingNumbers.has(match.number)));
+}
+
 function drawGroupPages(tournament) {
   const groups = tournament.draw?.groups || (tournament.broadcast_draw_preview?.groupPhaseEnabled
     ? Array.from({ length: tournament.broadcast_draw_preview.groupCount }, () => [])
@@ -251,7 +265,7 @@ function slidePages(current) {
   }
   const config = tournament.draw?.configuration || {};
   const running = matches.matches.filter((match) => match.status === 'in_progress');
-  if (enabled('broadcastNextMatches')) add('next', 1);
+  if (enabled('broadcastNextMatches') && !finalMatchStartedWithNoUpcoming(current)) add('next', 1);
   if (enabled('broadcastCurrentMatches')) add('current', chunks(running, 10).length);
   if (options.broadcastHighscores === true
     && matches.matches.some((match) => match.status === 'completed')) {
@@ -331,7 +345,7 @@ function bracket(slots, current, index, perPage = 16, phaseType = null) {
           const byeWinner = pair.length === 2 && pair.some((seed) => seed.bye)
             ? pair.find((seed) => !seed.bye) : null;
           next.push(winner || byeWinner || { id: null, label: phaseType ? '' : 'Gewinner offen' });
-          return `<div class="bracket-match">${pair.map((seed) => {
+          return `<div class="bracket-match${phaseType && match?.status === 'in_progress' ? ' is-running' : ''}">${pair.map((seed) => {
             const participant = match?.participants.find((item) => item.tournamentEntryId === seed.id);
             const score = participant && (match.status === 'completed' || match.status === 'in_progress')
               ? (match.rules?.setsToWin > 1 ? participant.setsWon : participant.legsWon) : '';
@@ -537,16 +551,19 @@ function fitSlides() {
   fitHighscores();
 }
 
-function removeGroupSlidesAfterEliminationStarts() {
-  if (!eliminationStarted(data) || !sequence.some((slide) => slide.kind === 'groups')) return;
-  const currentIsGroup = sequence[position]?.kind === 'groups';
-  position -= sequence.slice(0, position).filter((slide) => slide.kind === 'groups').length;
-  sequence = sequence.filter((slide) => slide.kind !== 'groups');
+function removeUnavailableSlides() {
+  const removeGroups = eliminationStarted(data);
+  const removeNext = finalMatchStartedWithNoUpcoming(data);
+  const shouldRemove = (slide) => (removeGroups && slide.kind === 'groups') || (removeNext && slide.kind === 'next');
+  if (!sequence.some(shouldRemove)) return;
+  const currentRemoved = shouldRemove(sequence[position]);
+  position -= sequence.slice(0, position).filter(shouldRemove).length;
+  sequence = sequence.filter((slide) => !shouldRemove(slide));
   if (position >= sequence.length) {
     sequence = slidePages(data);
     position = 0;
   }
-  if (currentIsGroup) nextSlideAt = Date.now() + data.settings.broadcasting.slideDurationSeconds * 1000;
+  if (currentRemoved) nextSlideAt = Date.now() + data.settings.broadcasting.slideDurationSeconds * 1000;
 }
 
 function render() {
@@ -588,7 +605,7 @@ async function refresh() {
       position = 0;
       nextSlideAt = Date.now() + settings.data.broadcasting.slideDurationSeconds * 1000;
     } else {
-      removeGroupSlidesAfterEliminationStarts();
+      removeUnavailableSlides();
     }
     render();
     errorBox.hidden = true;
