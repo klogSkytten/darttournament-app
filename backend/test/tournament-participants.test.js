@@ -1006,6 +1006,19 @@ test('renaming a reused team preserves its identity and rolls back name conflict
       RETURNING id
     `, [largeTournament.id, peopleResult.rows.map((row) => row.id)]);
     const largeIds = largeEntries.rows.map((row) => row.id);
+    const drawWithGroups = (groupCount) => ({
+      version: 1,
+      configuration: {
+        groupPhaseEnabled: true, groupCount, gamesPerPair: 1, qualifierCount: 4,
+        placementPhaseEnabled: false, placementGames: false, luckyLosers: false,
+      },
+      groups: Array.from({ length: groupCount }, (_, group) =>
+        largeIds.filter((_id, index) => index % groupCount === group)),
+      directBracketEntries: null,
+      brackets: { endRound: null, luckyLosers: null },
+    });
+    await put(`/api/tournaments/${largeTournament.id}/draw`, drawWithGroups(129), 400);
+    await put(`/api/tournaments/${largeTournament.id}/draw`, drawWithGroups(128));
     const largeDraw = {
       version: 1,
       configuration: {

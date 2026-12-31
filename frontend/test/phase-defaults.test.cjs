@@ -655,9 +655,9 @@ test('qualifier input is disabled when fewer than four participants are register
   }
 });
 
-test('group count input is bounded by the number of groups with at least four participants', async () => {
+test('group count input allows more groups than the default, with at least two participants each', async () => {
   const { context } = await createApp();
-  for (const [count, expectedMaximum] of [[0, 1], [3, 1], [4, 1], [7, 1], [8, 2], [11, 2], [12, 3]]) {
+  for (const [count, expectedDefault, expectedMaximum] of [[0, 1, 1], [3, 1, 1], [4, 1, 2], [11, 2, 5], [14, 3, 7]]) {
     const input = vm.runInContext(`
       state.currentTournamentId = 't';
       state.entries = Array.from({ length: ${count} }, (_, id) => ({ id, tournament_id: 't' }));
@@ -667,6 +667,7 @@ test('group count input is bounded by the number of groups with at least four pa
     `, context);
     assert.match(input, /min="1"/);
     assert.ok(input.includes(`max="${expectedMaximum}"`));
+    assert.ok(input.includes(`value="${expectedDefault}"`));
   }
 });
 

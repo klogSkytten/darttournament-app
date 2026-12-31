@@ -220,7 +220,7 @@ function isTournamentDraw(value: unknown, tournamentEntryIds: string[]): value i
     typeof groupPhaseEnabled !== 'boolean'
     || !Number.isSafeInteger(groupCount)
     || Number(groupCount) < 1
-    || Number(groupCount) > Math.max(1, Math.floor(tournamentEntryIds.length / 4))
+    || Number(groupCount) > Math.max(1, Math.floor(tournamentEntryIds.length / 2))
     || !Number.isSafeInteger(gamesPerPair)
     || Number(gamesPerPair) < 1
     || !Number.isSafeInteger(qualifierCount)

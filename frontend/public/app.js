@@ -1111,7 +1111,7 @@ function radioOptions(name, label, options, selected, legacyName) {
 
 function renderModeStep(section) {
   const participantCount = currentTournamentEntries().length;
-  const maxGroupCount = defaultGroupCount(participantCount);
+  const maxGroups = maxGroupCount(participantCount);
   const maxQualifierCount = largestQualifierPower(participantCount);
   const configuredQualifierCount = Number(state.configuration.qualifierCount ?? Math.max(4, maxQualifierCount));
   const qualifierCount = maxQualifierCount >= 4
@@ -1136,7 +1136,7 @@ function renderModeStep(section) {
           </div>
         </div>
         <div class="group-settings">
-          ${groupNumberInput('groupCount', 'Gruppen', currentGroupCount(), maxGroupCount)}
+          ${groupNumberInput('groupCount', 'Gruppen', currentGroupCount(), maxGroups)}
           ${groupNumberInput('gamesPerPair', 'Spiele gegeneinander', state.configuration.gamesPerPair ?? 1)}
           <div class="field" id="qualifierCountField">
             <label for="qualifierCount">Qualifikanten für Endrunde</label>
@@ -1443,6 +1443,11 @@ function currentTournamentEntries() {
 
 function defaultGroupCount(participantCount) {
   return Math.max(1, Math.floor(participantCount / 4));
+}
+
+// Every group needs at least two participants to have a game.
+function maxGroupCount(participantCount) {
+  return Math.max(1, Math.floor(participantCount / 2));
 }
 
 function resetPhaseDefaults(participantCount) {
@@ -3387,7 +3392,7 @@ function bindStepActions() {
       if (configKey === 'groupCount' && (!control.value || !control.validity.valid)) {
         control.value = String(currentGroupCount());
         updateTournamentMetrics();
-        showNotice('Bitte eine gültige Gruppenzahl ab 1 eingeben.', 'warning');
+        showNotice(`Bitte eine Gruppenzahl von 1 bis ${control.max} eingeben.`, 'warning');
         return;
       }
       if (configKey === 'gamesPerPair' && (!control.value || !control.validity.valid)) {
