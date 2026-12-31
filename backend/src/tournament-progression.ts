@@ -68,6 +68,23 @@ type PendingQualification = {
   qualifyingSlots: number;
 };
 
+type ProgressionPhase = {
+  phase_type: string;
+  status: string;
+  settings: {
+    progressionPlan?: TournamentProgressionPlan;
+    resolvedSeeds?: Record<string, string>;
+    qualificationTieBreak?: QualificationTieBreak;
+  } | null;
+};
+
+type ProgressionResult = {
+  matchNumber: number;
+  status: string;
+  winnerEntryId: string | null;
+  participants: Array<{ tournamentEntryId: string }>;
+};
+
 type GroupResultMatch = {
   winnerEntryId: string;
   participants: Array<{ entryId: string; legsWon: number }>;
@@ -746,17 +763,53 @@ function resolveDrawSeeds(
   return resolved;
 }
 
+function resolveSeedSource(
+  source: Exclude<ProgressionSource, { type: 'outcome' }>,
+  resolvedSeeds: Record<string, string>,
+): string | null {
+  if (source.type === 'entry') return source.entryId;
+  return resolvedSeeds[seedKey(source)] || null;
+}
+
+export function plannedProgressionMatches(phases: ProgressionPhase[], matches: ProgressionResult[]) {
+  const group = phases.find((phase) => phase.phase_type === 'group');
+  if (group?.status !== 'completed'
+    || phases.some((phase) => phase.status === 'in_progress' && phase.settings?.qualificationTieBreak)) return [];
+  const plan = group.settings?.progressionPlan;
+  const resolvedSeeds = group.settings?.resolvedSeeds;
+  if (!plan || !resolvedSeeds) return [];
+
+  const results = new Map(matches.map((match) => [match.matchNumber, match]));
+  const resolve = (source: ProgressionSource): string | null => {
+    if (source.type !== 'outcome') return resolveSeedSource(source, resolvedSeeds);
+    const result = results.get(source.matchNumber);
+    if (!result || result.status !== 'completed' || result.participants.length !== 2
+      || !result.participants.some((participant) => participant.tournamentEntryId === result.winnerEntryId)) return null;
+    return source.outcome === 'winner' ? result.winnerEntryId
+      : result.participants.find((participant) => participant.tournamentEntryId !== result.winnerEntryId)
+        ?.tournamentEntryId || null;
+  };
+  return plan.matches.slice().sort((first, second) => first.number - second.number)
+    .filter((match) => !results.has(match.number))
+    .map((match) => ({
+      matchNumber: match.number,
+      phaseName: match.phaseName,
+      label: match.label,
+      participants: [match.first, match.second].flatMap((source, index) => {
+        const tournamentEntryId = resolve(source);
+        return tournamentEntryId ? [{ slot: index + 1, tournamentEntryId }] : [];
+      }),
+    }))
+    .filter((match) => match.participants.length > 0);
+}
+
 async function resolveProgressionSource(
   client: PoolClient,
   tournamentId: string,
   source: ProgressionSource,
   resolvedSeeds: Record<string, string>,
 ): Promise<string | null> {
-  if (source.type === 'group') return resolvedSeeds[`group:${source.groupIndex}:${source.place}`] || null;
-  if (source.type === 'additional') return resolvedSeeds[`additional:${source.index}`] || null;
-  if (source.type === 'lucky') return resolvedSeeds[`lucky:${source.index}`] || null;
-  if (source.type === 'entry') return source.entryId;
-  if (source.type !== 'outcome') return null;
+  if (source.type !== 'outcome') return resolveSeedSource(source, resolvedSeeds);
   const result = await client.query(
     `SELECT tmr.tournament_entry_id AS winner_entry_id,
             tmp.tournament_entry_id AS participant_entry_id

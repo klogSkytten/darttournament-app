@@ -216,6 +216,78 @@ test('schedule includes newly created decision matches with their resolved parti
   assert.match(markup, /Ada<\/span>[\s\S]*Bea<\/span>/);
 });
 
+test('schedule shows resolved future participants while leaving unknown opponents as placeholders', async () => {
+  const { context } = await createApp();
+  const markup = vm.runInContext(`
+    state.entries = [
+      { id: 'a', person_first_name: 'Ada' }, { id: 'b', person_first_name: 'Bea' },
+      { id: 'c', person_first_name: 'Chris' }, { id: 'd', team_name: 'Darts Team' }
+    ];
+    state.tournamentMatches = [{
+      matchNumber: 1, status: 'completed', participants: [
+        { tournamentEntryId: 'a', name: 'Ada A' }, { tournamentEntryId: 'b', name: 'Bea B' }
+      ]
+    }];
+    state.plannedMatches = [
+      { matchNumber: 2, participants: [{ slot: 1, tournamentEntryId: 'a' }, { slot: 2, tournamentEntryId: 'b' }] },
+      { matchNumber: 3, participants: [{ slot: 1, tournamentEntryId: 'c' }, { slot: 2, tournamentEntryId: 'd' }] },
+      { matchNumber: 4, participants: [{ slot: 2, tournamentEntryId: 'b' }] }
+    ];
+    renderMatchSchedule([
+      { number: 2, phase: 'Endrunde', label: 'Finale', first: '1. Gruppe A', second: 'Zusatz-Qualifikant 1' },
+      { number: 3, phase: 'Lucky Losers', label: 'Finale', first: 'Lucky 1', second: 'Lucky 2' },
+      { number: 4, phase: 'Endrunde', label: 'Finale', first: 'Sieger 2', second: 'Sieger 3' }
+    ]);
+  `, context);
+  const rows = [...markup.matchAll(/<li class="match-row" data-match-number="(\d+)">([\s\S]*?)<\/li>/g)];
+  assert.match(rows[0][2], /Ada A<\/span>[\s\S]*Bea B<\/span>/);
+  assert.match(rows[1][2], /Chris<\/span>[\s\S]*Darts Team<\/span>/);
+  assert.match(rows[2][2], /Sieger 2<\/span>[\s\S]*Bea B<\/span>/);
+  assert.ok(rows.every((row) => row[2].includes('match-row-static')));
+});
+
+test('refresh updates resolved future participants in place and preserves an open result dialog', async () => {
+  const { context, responses, elements, selectors } = await createApp();
+  context.renderCount = 0;
+  const section = selectors['[data-step-content]'];
+  section.innerHTML = 'existing view';
+  const labels = [{ textContent: 'Lucky 1' }, { textContent: 'Lucky 2' }];
+  const row = {
+    dataset: { matchNumber: '02' },
+    querySelector: (selector) => labels[selector === '[data-participant-slot="1"]' ? 0 : 1],
+  };
+  section.querySelectorAll = (selector) => selector === '.match-table > [data-match-number]' ? [row] : [];
+  vm.runInContext(`
+    state.currentTournamentId = 't';
+    state.currentTournamentStatus = 'running';
+    state.activeView = 3;
+    state.currentStep = 10;
+    state.entries = [{ id: 'a', person_first_name: 'Ada' }];
+    buildMatchSchedule = () => [{ number: 2, phase: 'Lucky Losers', label: 'Finale', first: 'Lucky 1', second: 'Lucky 2' }];
+    renderStep = () => { renderCount += 1; };
+  `, context);
+  responses['/api/tournaments/t/matches'] = { matches: [], activePhase: null, plannedMatches: [] };
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.equal(context.renderCount, 0);
+  responses['/api/tournaments/t/matches'].plannedMatches = [
+    { matchNumber: 2, participants: [{ slot: 1, tournamentEntryId: 'a' }] },
+  ];
+  elements.matchResultDialog = { open: true };
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.equal(context.renderCount, 0);
+  elements.matchResultDialog.open = false;
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.equal(context.renderCount, 0);
+  assert.equal(section.innerHTML, 'existing view');
+  assert.deepEqual(labels.map((label) => label.textContent), ['Ada', 'Lucky 2']);
+  assert.equal(vm.runInContext('state.plannedMatches[0].participants[0].tournamentEntryId', context), 'a');
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.equal(context.renderCount, 0);
+  responses['/api/tournaments/t/matches'].plannedMatches = [];
+  await vm.runInContext('refreshTournamentMatches()', context);
+  assert.deepEqual(labels.map((label) => label.textContent), ['Lucky 1', 'Lucky 2']);
+});
+
 test('running matches show current legs or sets including zero without showing scores for scheduled matches', async () => {
   const { context } = await createApp();
   const markup = vm.runInContext(`

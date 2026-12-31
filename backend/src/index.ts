@@ -10,6 +10,7 @@ import type { DrawSeed, TournamentDraw } from './match-schedule.js';
 import {
   advanceTournament,
   isTournamentProgressionPlan,
+  plannedProgressionMatches,
 } from './tournament-progression.js';
 import type {
   ProgressionMatch,
@@ -1002,7 +1003,18 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
       [req.params.id],
     );
 
-    const matchesById = new Map<string, Record<string, unknown> & { participants: unknown[] }>();
+    const matchesById = new Map<string, Record<string, unknown> & {
+      matchNumber: number;
+      status: string;
+      winnerEntryId: string | null;
+      participants: Array<{
+        slot: number;
+        tournamentEntryId: string;
+        name: string;
+        setsWon: number;
+        legsWon: number;
+      }>;
+    }>();
     for (const row of matchResult.rows) {
       let match = matchesById.get(row.id as string);
       if (!match) {
@@ -1048,6 +1060,7 @@ app.get('/api/tournaments/:id/matches', async (req, res) => {
         phases: phaseResult.rows,
         activePhase: phaseResult.rows.find((phase) => phase.status === 'in_progress') || null,
         matches: [...matchesById.values()],
+        plannedMatches: plannedProgressionMatches(phaseResult.rows, [...matchesById.values()]),
       },
     });
   } catch (error) {

@@ -198,6 +198,33 @@ test('next matches use one slide and exclude running and completed matches', () 
   assert.equal(vm.runInContext("slidePages(input).filter(slide => slide.kind === 'next').length", context), 0);
 });
 
+test('next matches include resolved future pairings without assigning a board prematurely', () => {
+  const context = dashboard();
+  context.input = fixture();
+  context.input.matches.matches = [
+    { matchNumber: 2, status: 'in_progress', phaseName: 'Endrunde', boardNumber: 2, participants: [] },
+    { matchNumber: 4, status: 'scheduled', phaseName: 'Endrunde', boardNumber: 1,
+      participants: [{ tournamentEntryId: 'a' }, { tournamentEntryId: 'b' }] },
+  ];
+  context.input.matches.plannedMatches = [
+    { matchNumber: 5, phaseName: 'Lucky Losers', participants: [
+      { slot: 1, tournamentEntryId: 'c' }, { slot: 2, tournamentEntryId: 'd' },
+    ] },
+    { matchNumber: 3, phaseName: 'Endrunde', participants: [
+      { slot: 1, tournamentEntryId: 'e' }, { slot: 2, tournamentEntryId: 'f' },
+    ] },
+    { matchNumber: 6, phaseName: 'Endrunde', participants: [{ slot: 1, tournamentEntryId: 'a' }] },
+    { matchNumber: 2, phaseName: 'Endrunde', participants: [
+      { slot: 1, tournamentEntryId: 'a' }, { slot: 2, tournamentEntryId: 'b' },
+    ] },
+  ];
+  const html = vm.runInContext("renderSlide({kind: 'next'}, input)", context);
+  assert.deepEqual(Array.from(html.matchAll(/<span>#(\d+)/g), (match) => Number(match[1])), [3, 4, 5]);
+  assert.match(html, /#3<small>Endrunde<\/small>[\s\S]*<strong>e<\/strong>[\s\S]*<strong>f<\/strong>[\s\S]*Board –/);
+  assert.match(html, /#4<small>Endrunde<\/small>[\s\S]*Board 1/);
+  assert.match(html, /#5<small>Lucky Losers<\/small>[\s\S]*<strong>c<\/strong>[\s\S]*<strong>d<\/strong>[\s\S]*Board –/);
+});
+
 test('next matches show only complete rows and recalculate on resize', () => {
   let bottom = 239;
   const list = {

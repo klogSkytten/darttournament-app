@@ -866,6 +866,110 @@ test('renaming a reused team preserves its identity and rolls back name conflict
     )).json()).data;
     assert.equal(finishedProgression.tournamentStatus, 'finished');
     assert.equal(finishedProgression.winnerEntryId, finalWinnerId);
+
+    const previewTournament = (await post('/api/tournaments', { name: 'Qualification preview' })).data;
+    const sixthPerson = (await post('/api/persons', { firstName: 'Jules', lastName: 'Tournament', gender: 'm' })).data;
+    for (const person of [...runningPeople, sixthPerson]) {
+      await post('/api/tournament-participants', { tournamentId: previewTournament.id, personId: person.id });
+    }
+    const previewEntries = (await (await fetch(`${base}/api/tournament-entries`)).json()).data
+      .filter((entry) => entry.tournament_id === previewTournament.id).map((entry) => entry.id);
+    await put(`/api/tournaments/${previewTournament.id}/draw`, {
+      ...runningDraw,
+      configuration: { ...runningDraw.configuration, qualifierCount: 4, luckyLosers: true },
+      groups: [previewEntries],
+      brackets: {
+        endRound: [1, 2, 3, 4].map((place) => ({ type: 'group', groupIndex: 0, place })),
+        luckyLosers: [1, 2].map((index) => ({ type: 'lucky', index })),
+      },
+    });
+    await put(`/api/tournaments/${previewTournament.id}/boards`, { count: 2 });
+    const previewSchedule = [];
+    for (let first = 0; first < previewEntries.length; first += 1) {
+      for (let second = first + 1; second < previewEntries.length; second += 1) {
+        previewSchedule.push({
+          number: previewSchedule.length + 1, roundNumber: Math.floor(previewSchedule.length / 2) + 1,
+          groupIndex: 0, label: 'Gruppe A',
+          firstEntryId: previewEntries[first], secondEntryId: previewEntries[second],
+        });
+      }
+    }
+    await post(`/api/tournaments/${previewTournament.id}/start`, {
+      ruleKey: 'group', rules, groupRanking: ['Siege', 'Leg-Differenz'], matches: previewSchedule,
+      progressionPlan: {
+        matches: [
+          { number: 16, phaseName: 'Endrunde', label: 'Halbfinale', roundNumber: 1, bracketRound: 0,
+            ruleKey: 'round-5', first: { type: 'group', groupIndex: 0, place: 1 },
+            second: { type: 'group', groupIndex: 0, place: 4 } },
+          { number: 17, phaseName: 'Endrunde', label: 'Halbfinale', roundNumber: 1, bracketRound: 0,
+            ruleKey: 'round-5', first: { type: 'group', groupIndex: 0, place: 2 },
+            second: { type: 'group', groupIndex: 0, place: 3 } },
+          { number: 18, phaseName: 'Lucky Losers', label: 'Finale', roundNumber: 1, bracketRound: 0,
+            ruleKey: 'lucky', first: { type: 'lucky', index: 1 }, second: { type: 'lucky', index: 2 } },
+          { number: 19, phaseName: 'Endrunde', label: 'Finale', roundNumber: 2, bracketRound: 1,
+            ruleKey: 'round-6', first: { type: 'outcome', matchNumber: 16, outcome: 'winner' },
+            second: { type: 'outcome', matchNumber: 17, outcome: 'winner' } },
+        ],
+        rulesByPhase: { 'Endrunde:round-5': rules, 'Endrunde:round-6': rules, 'Lucky Losers:lucky': rules },
+      },
+    }, 200);
+    const previewPath = `/api/tournaments/${previewTournament.id}/matches`;
+    const previewUrl = `${base}${previewPath}`;
+    const duringGroups = (await (await fetch(previewUrl)).json()).data;
+    assert.deepEqual(duringGroups.plannedMatches, []);
+    const previewRank = new Map(previewEntries.map((entryId, index) => [entryId, index]));
+    for (const match of duringGroups.matches) {
+      const [first, second] = match.participants;
+      const firstWins = previewRank.get(first.tournamentEntryId) < previewRank.get(second.tournamentEntryId);
+      await put(`${previewPath}/${match.id}/result`, {
+        results: [
+          { tournamentEntryId: first.tournamentEntryId, setsWon: firstWins ? 1 : 0, legsWon: firstWins ? 3 : 1 },
+          { tournamentEntryId: second.tournamentEntryId, setsWon: firstWins ? 0 : 1, legsWon: firstWins ? 1 : 3 },
+        ],
+      });
+    }
+    const afterGroups = (await (await fetch(previewUrl)).json()).data;
+    assert.equal(afterGroups.activePhase.name, 'Endrunde · Halbfinale');
+    assert.deepEqual(afterGroups.plannedMatches, [{
+      matchNumber: 18, phaseName: 'Lucky Losers', label: 'Finale',
+      participants: [{ slot: 1, tournamentEntryId: previewEntries[4] }, { slot: 2, tournamentEntryId: previewEntries[5] }],
+    }]);
+    assert.equal(afterGroups.matches.some((match) => match.matchNumber === 18), false);
+    assert.deepEqual((await (await fetch(`${previewUrl}?broadcast=1`)).json()).data.plannedMatches, afterGroups.plannedMatches);
+    const previewSemifinals = afterGroups.matches.filter((match) => [16, 17].includes(match.matchNumber));
+    for (const match of previewSemifinals) {
+      await put(`${previewPath}/${match.id}/result`, {
+        results: [
+          { tournamentEntryId: match.participants[0].tournamentEntryId, setsWon: 1, legsWon: 3 },
+          { tournamentEntryId: match.participants[1].tournamentEntryId, setsWon: 0, legsWon: 1 },
+        ],
+      });
+    }
+    const luckyActivated = (await (await fetch(previewUrl)).json()).data;
+    assert.deepEqual(luckyActivated.plannedMatches, [{
+      matchNumber: 19, phaseName: 'Endrunde', label: 'Finale',
+      participants: previewSemifinals.map((match, index) => ({
+        slot: index + 1, tournamentEntryId: match.participants[0].tournamentEntryId,
+      })),
+    }]);
+    const luckyFinal = luckyActivated.matches.find((match) => match.matchNumber === 18);
+    assert.deepEqual(luckyFinal.participants.map((participant) => participant.tournamentEntryId), [previewEntries[4], previewEntries[5]]);
+    await put(`${previewPath}/${luckyFinal.id}/result`, {
+      results: [
+        { tournamentEntryId: luckyFinal.participants[0].tournamentEntryId, setsWon: 1, legsWon: 3 },
+        { tournamentEntryId: luckyFinal.participants[1].tournamentEntryId, setsWon: 0, legsWon: 1 },
+      ],
+    });
+    const finalActivated = (await (await fetch(previewUrl)).json()).data;
+    assert.deepEqual(finalActivated.plannedMatches, []);
+    const previewFinal = finalActivated.matches.find((match) => match.matchNumber === 19);
+    await put(`${previewPath}/${previewFinal.id}/result`, {
+      results: [
+        { tournamentEntryId: previewFinal.participants[0].tournamentEntryId, setsWon: 1, legsWon: 3 },
+        { tournamentEntryId: previewFinal.participants[1].tournamentEntryId, setsWon: 0, legsWon: 1 },
+      ],
+    });
+
     const largeTournament = (await post('/api/tournaments', { name: 'Large group' })).data;
     const peopleResult = await scopedDatabase.query(`
       INSERT INTO "${schema}".persons (first_name, last_name, gender)

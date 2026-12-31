@@ -316,7 +316,12 @@ function renderSlide(slide, current) {
     return `${header('Auslosung', current)}${badges(chunks(entries, 10)[index] || [])}<div class="content">${content}</div>`;
   }
   if (slide.kind === 'next') {
-    const items = matches.matches.filter((match) => match.status === 'scheduled');
+    const existingNumbers = new Set(matches.matches.map((match) => match.matchNumber));
+    const items = [
+      ...matches.matches.filter((match) => match.status === 'scheduled'),
+      ...(matches.plannedMatches || []).filter((match) =>
+        !existingNumbers.has(match.matchNumber) && match.participants.length === 2),
+    ].sort((first, second) => first.matchNumber - second.matchNumber);
     const byId = new Map(entries.map((entry) => [entry.id, entry]));
     return `${header('Nächste Partien', current)}<div class="content">${items.length ? `<div class="match-list"></div><template class="next-match-rows">${items.map((match) =>
       `<article class="match-row"><span>#${match.matchNumber}<small>${escapeHtml(match.phaseName)}</small></span>

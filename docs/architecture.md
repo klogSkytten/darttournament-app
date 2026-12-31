@@ -80,12 +80,13 @@ The service drops a display after twenty seconds without one. The display uses
 the frontend's wordmark and board watermark via the same Traefik origin.
 Group standings use the saved group ranking criteria and confirmed match
 results. A qualification place that is tied at the cutoff is not highlighted
-until the tie is resolved; missing averages do not break ties. Final and Lucky Losers brackets are shown only
-after all group matches are complete. The backend does not yet advance later
-phases or determine their participants; until it does, those brackets show
-their seeded placeholders rather than invented results. The next-matches list
-currently contains the scheduled and active matches persisted by the backend,
-not the frontend's preview of uncreated later-phase matches.
+until the tie is resolved; missing averages do not break ties. Final and Lucky
+Losers brackets are shown only after all group matches are complete. The
+backend advances later phases and exposes resolved future participants as a
+read-only preview. Until a phase is created, its bracket still shows seeded
+placeholders. The next-matches list contains scheduled matches and fully
+resolved future pairings, but not active or completed matches. Future pairings
+have no board assignment until their phase is created.
 
 The client image includes copies of the frontend branding, watermark and avatar
 assets so it can serve its own interface. Keep these copies synchronized when
